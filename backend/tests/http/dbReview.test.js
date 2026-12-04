@@ -134,12 +134,43 @@ describe('cursor pagination and index use', () => {
   });
 });
 
+describe('P1: partial index on messages.attachments.publicId (v1.3)', () => {
+  const att = (publicId) => ({ kind: 'image', url: `https://res.example/${publicId}.png`, publicId, name: 'a.png', mime: 'image/png', size: 10 });
+  beforeAll(async () => {
+    const conv = oid(); const s = oid();
+    await M.Message.insertMany([
+      ...Array.from({ length: 40 }, (_, i) => ({ conversationId: conv, senderId: s, text: `plain ${i}` })),                        // text only, attachments []
+      { conversationId: conv, senderId: s, type: 'image', text: '', attachments: [att('pulse/u/one'), att('pulse/u/two')] },        // 2 entries
+      { conversationId: conv, senderId: s, type: 'file', text: '', attachments: [att('pulse/u/three')] },                            // 1 entry
+    ]);
+  });
+  it('"is this file referenced" is an exact lookup: true for a referenced file, false for text-only data and unknown ids', async () => {
+    expect(await M.Message.exists({ 'attachments.publicId': 'pulse/u/two' })).toBeTruthy();
+    expect(await M.Message.exists({ 'attachments.publicId': 'pulse/u/three' })).toBeTruthy();
+    expect(await M.Message.exists({ 'attachments.publicId': 'pulse/u/nope' })).toBeNull();
+  });
+  it('explain: the lookup uses the attachments.publicId index (no COLLSCAN)', async () => {
+    const plan = await M.Message.find({ 'attachments.publicId': 'pulse/u/one' }).explain('queryPlanner');
+    expect(stages(plan.queryPlanner.winningPlan)).toContain('attachments.publicId_1');
+    expect(usesIndex(plan.queryPlanner.winningPlan)).toBe(true);
+  });
+  it('text-only messages and empty attachment arrays are not in the index (partial)', async () => {
+    const entries = (await M.Message.aggregate([{ $unwind: '$attachments' }, { $count: 'n' }]))[0].n; // one key per attachment entry
+    expect(entries).toBe(3);
+    const plan = await M.Message.find({ 'attachments.publicId': { $exists: true } }).hint('attachments.publicId_1').explain('executionStats');
+    const keys = plan.executionStats.totalKeysExamined;
+    expect(keys).toBeGreaterThan(0);
+    expect(keys).toBeLessThanOrEqual(entries); // were the 40 text-only messages indexed, this would be 43 or more
+    expect(plan.executionStats.nReturned).toBe(2); // the two messages that have attachments
+  });
+});
+
 describe('Upload registry (v1.2, A5)', () => {
   const doc = (o = {}) => ({ uploaderId: oid(), kind: 'image', url: `https://res.example/${oid()}.png`, publicId: `pulse/u/${oid()}`, ...o });
-  it('url is unique; a new row is unused and carries an expiry about 24 h ahead', async () => {
+  it('url is unique; a new row is unused and carries an expiry about 48 h ahead (TTL backstop; the sweeper acts at 24 h)', async () => {
     const d = await M.Upload.create(doc({ url: 'https://res.example/a.png' }));
     expect(d.usedAt).toBeNull();
-    expect(d.expiresAt.getTime() - Date.now()).toBeGreaterThan(23.9 * 3600 * 1000);
+    expect(d.expiresAt.getTime() - Date.now()).toBeGreaterThan(47.9 * 3600 * 1000);
     await expect(M.Upload.create(doc({ url: 'https://res.example/a.png' }))).rejects.toThrow(/E11000/);
   });
   it('claim is atomic: of 10 concurrent claims by the owner exactly one wins; another user can never claim', async () => {

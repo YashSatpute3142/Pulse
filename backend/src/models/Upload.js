@@ -4,7 +4,9 @@ import mongoose from 'mongoose';
 const { Schema } = mongoose;
 const { ObjectId } = Schema.Types;
 
-export const UPLOAD_UNUSED_TTL_SEC = 60 * 60 * 24;
+// 48 h backstop (Chat 00, schema 13.4): the hourly sweeper (Chat 03) destroys unused files older than 24 h and deletes their rows first;
+// this TTL only cleans rows the sweeper missed. It must stay longer than the sweeper's 24 h cutoff or the evidence is deleted before the file is.
+export const UPLOAD_UNUSED_TTL_SEC = 60 * 60 * 48;
 
 const uploadSchema = new Schema({
   uploaderId: { type: ObjectId, ref: 'User', required: true },

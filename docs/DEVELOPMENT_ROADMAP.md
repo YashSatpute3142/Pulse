@@ -1,5 +1,5 @@
 # PULSE — DEVELOPMENT ROADMAP
-Owner: Chat 00. Version 1.0. Rule: finish and test one phase before starting the next. Within a phase, chats work in parallel only after that phase's contract is in `/docs`.
+Owner: Chat 00. Version 1.2 (2026-11-26: tracker updated after the Chat 03, 04, 05 reports; phase content unchanged). Rule: finish and test one phase before starting the next. Within a phase, chats work in parallel only after that phase's contract is in `/docs`.
 
 ## Phase 0 — Audit & Foundation Docs
 **Lead:** 00 · **Output:** audit report, migration map, approved `/docs`
@@ -65,3 +65,36 @@ Implemented · linted · tests run and results reported honestly · docs updated
 | In-memory presence lost on restart | Clients reconnect, presence rebuilt from sockets; only `lastSeenAt` persisted |
 | Canvas flooding | Throttle, batch, size limits, persist on stroke end |
 | Contract drift between chats | All changes via Chat 00; doc first, code second |
+
+## Dependency and Coordination Tracker (2026-11-19)
+Chat 00 cannot message other chats: the owner relays them. "Brief" = text the owner pastes to that chat (see `COORDINATION_BRIEFS.md`).
+| ID | Dependency | Blocks | Owner | Next action | Status |
+|---|---|---|---|---|---|
+| X1 | Backend and WS built to the contracts | All integration tests | 03, 04, 05 | Each chat confirms the CONFIRM items in `CONTRACT_DECISIONS.md` in its next report | Backend and WS built through Phase 5 (reports 2026-11-20 to 11-26); CONFIRM items not yet answered |
+| X2 | Upload registry wired in `POST /uploads` and `CHAT_MESSAGE` (dedupe before claim) | Attachments end to end | 03 | Wire and test, per `DATABASE_SCHEMA.md` 3.11 and 13 | Model done (05); wiring open |
+| X3 | Refresh reuse leeway 10 s and Origin check on cookie routes | Multi-tab login safety | 03 | Implement; Chat 07 tests race and replay | Open |
+| X4 | Cookie/hosting strategy on staging (rewrite, `wss`, upload size) | Deploy | 08 | `vercel.json` rewrite, env, staging test in Chrome and Safari | Open |
+| X5 | Canvas wire spec (`CONTRACT_DECISIONS.md` C) | Canvas UI, handlers, service | 04 confirms; 00 releases | Merge as Section 12a | Decided 2026-11-26, awaiting Chat 04 |
+| X12 | Schema v1.2: stroke epoch, index, hook | `canvas.service.js` | 05 | Done and approved 2026-11-26; follow-up: Upload TTL constant to 48 h | Done (one follow-up) |
+| X13 | `canvas.service.js` (03), `CANVAS_*` handlers (04), Canvas UI (02) | Canvas feature | 03, 04, 02 | Start after gates in Section C | Waiting on X5, X12 |
+| X14 | Review of protocol Section 14 (items 4, 14 to 27) | Protocol sign-off | 00 | Owner sends Chat 04's `WEBSOCKET_PROTOCOL.md` | Waiting on file |
+| X15 | Owner decision E5 (activity `everyone` wording) and Q8 (room access) | Copy fix, policy | Owner | Decide | Open |
+| X6 | Design review of Focus, Activity, poll screens, tablet and laptop layouts (and Settings layout deviation) | Design sign-off of built UI | 01 | Review screenshots at 390 / 820 / 1280 / 1440, both themes | Open (needs built app running) |
+| X7 | Accessibility and contrast on the built app | Release | 07 | Run `CONTRAST_REPORT` Sections 8 and 9 checks plus keyboard, screen reader | Open |
+| X8 | Font self-hosting | Production | 08 | Self-host Space Grotesk, Inter, JetBrains Mono (as in `DESIGN_SYSTEM` 3) | Open |
+| X9 | Two-browser, two-user integration test | Phase 3 to 5 exit criteria | 07 runs, 02 fixes frontend, 03/04/06 fix backend | Start when X1 reports ready | Waiting on X1 |
+| X10 | Frontend small fixes (`MAX_LABEL` 60, optional prod `VITE_WS_URL` warning) | None | 02 | Apply | Open |
+| X11 | Phase 0 audit of the old codebase | Migration | 00 | Needs the owner to share the code | Blocked on owner |
+
+## Integration test plan (X9), runs after X1
+Two browsers (or one normal and one private window), users A and B who are friends.
+1. Register A and B; reload each; stay logged in. Open A in two tabs; reload both at once (no logout).
+2. A to B direct message; B sees it live, unread count, read receipt; reload shows history; reconnect after a forced socket drop; send while offline then retry.
+3. Reply, react, edit, delete; attachment upload and send; unauthorised access to another conversation fails over HTTP and WS.
+4. Presence (two tabs, 20 s grace), typing, Live Activity visibility `friends` vs `nobody`, expiry.
+5. Focus Room: create, invite, join, start; timers within 1 s on three clients; server restart mid-session; stranger cannot join; system lines.
+6. Poll: create, vote from both, 20 parallel votes count once, close; anonymous shows no voters.
+7. Refresh-token race inside and outside the 10 s window.
+Deliverable: Chat 07 report with each step pass/fail and screenshots; failures routed to the owning chat. Canvas is excluded until X5 is resolved.
+| X16 | Upload orphan sweeper (`jobs/uploadSweeper.js`), TTL backstop 48 h | Production readiness (storage leaks) | 03 (08 schedules) | Build per `DATABASE_SCHEMA.md` 13.4 | Open |
+| X17 | Flaky Chat 04 test (restart re-arm) | Reliable CI | 04 | Fix; 10 repeated runs plus full suite | Open |

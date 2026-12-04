@@ -1,4 +1,4 @@
-# PULSE — DATABASE SCHEMA v1.2 (APPROVED by Chat 00 2026-11-26, with Section 11 amendments pending as v1.2)
+# PULSE — DATABASE SCHEMA v1.3 (APPROVED by Chat 00 2026-11-26; Section 16 adds the 2026-12-04 decisions, including one approved new index)
 Owner: Chat 05 (Database Architect). Consumers: Chat 03 (Backend), 04 (WebSocket), 06 (Features).
 Place in `docs/DATABASE_SCHEMA.md`. MongoDB (Atlas) + Mongoose 8, ESM.
 
@@ -176,8 +176,11 @@ const messageSchema = new Schema({
 messageSchema.index({ conversationId: 1, _id: -1 });                  // history pagination
 messageSchema.index({ conversationId: 1, clientId: 1 },
   { unique: true, partialFilterExpression: { clientId: { $type: 'string' } } });   // dedupe retries
+messageSchema.index({ 'attachments.publicId': 1 },
+  { partialFilterExpression: { 'attachments.publicId': { $exists: true } } });     // v1.3 (P1): "is this file referenced?"
 ```
 - History query: `find({ conversationId, _id: { $lt: before } }).sort({ _id: -1 }).limit(limit+1)`; `hasMore` from the extra row.
+- **File-reference lookup (v1.3, P1; upload sweeper):** `Message.exists({ 'attachments.publicId': publicId })`. The index is partial, so only messages with at least one attachment have entries (text-only messages and empty `attachments` arrays have none); the lookup is exact and does not depend on message time. Chat 03 simplifies `referenced()` to this query **after** the index is deployed (`npm run db:sync-indexes`; production has `autoIndex` off); until then the `_id` time window stays.
 - Reply preview is populated on read (`replyTo` lookup, projected to `senderId, text(first 120), type, deletedAt`).
 - Edit: only sender, only `type: text`, within 24 h of creation (policy, enforced by service). Sets `editedAt`.
 - Delete: sender (or group admin), sets `deletedAt`, blanks `text`, empties `attachments`, removes files from storage.
@@ -311,7 +314,7 @@ const uploadSchema = new Schema({
   url:        { type: String, required: true },
   publicId:   { type: String, required: true },     // storage id; never sent to clients
   usedAt:     { type: Date, default: null },        // set atomically by the message that claims the file
-  expiresAt:  { type: Date, default: now + 24 h },  // $unset when claimed; TTL only sees unused rows
+  expiresAt:  { type: Date, default: now + 48 h },  // $unset when claimed; TTL backstop, only sees unused rows
 }, { timestamps: { createdAt: true, updatedAt: false } });
 uploadSchema.index({ url: 1 }, { unique: true });
 uploadSchema.index({ uploaderId: 1, createdAt: -1 });
@@ -320,7 +323,7 @@ uploadSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 - **Deviation from the A5 text:** A5 says "TTL 24 h on rows with `usedAt: null`". A TTL index cannot be conditional on `usedAt: null` portably (a partial index cannot express `$exists: false`, and a TTL on `createdAt` would also delete used rows), so the row carries an `expiresAt` that the claim removes. Same effect. Extra fields vs A5: `kind` (needed for storage deletion) and `expiresAt`.
 - **Write:** `POST /uploads` inserts the row after the storage upload succeeds.
 - **Claim (CHAT_MESSAGE):** per attachment, atomically `Upload.findOneAndUpdate({ url, uploaderId: actor, usedAt: null }, { $set: { usedAt: now }, $unset: { expiresAt: 1 } }, { new: true })`. `null` means unknown url, another user's file, or already used: `FORBIDDEN`. `publicId` and `kind` come from the row. If the message insert then fails, release the claim (`usedAt: null`, restore `expiresAt`).
-- **Known limit (needs a decision, Chat 03/08):** TTL deletes the row but **not the file in storage**. An upload that is never attached is therefore orphaned in Cloudinary once its row expires. Better than TTL alone: a sweeper that finds unused rows older than 24 h, destroys the file, then deletes the row (the weekly orphan job in Section 6 can do this). Until then nothing is lost relative to today.
+- **Orphans and TTL (decided by Chat 00, 13.4):** a TTL alone deletes the row but not the file in storage, so an unattached upload would be orphaned. The sweeper (`jobs/uploadSweeper.js`, Chat 03, hourly) takes unused rows older than **24 h**, destroys the file, then deletes the row. `expiresAt` is a **48 h** backstop (`UPLOAD_UNUSED_TTL_SEC` in `Upload.js`), deliberately longer than the sweeper's cutoff so the evidence is never deleted before the file.
 - **How ownership is verified TODAY (v1.1 code, `attachment.service.js`, answers E7):** no registry. `verifyAttachments` accepts an attachment only if its `url` matches `https://res.cloudinary.com/<cloud>/<image|raw>/upload/[v123/]pulse/<actorId>/<12-byte random>[.ext]`. The storage adapter builds `pulse/<userId>/<random>` server-side at upload time, so the path proves the uploader; `publicId` is derived from the URL, never trusted from the client. This is sound against using **another user's** file. It does **not** enforce single use: the same own URL can be attached to several messages, and deleting one message destroys the file for the others. It also needs a configured Cloudinary cloud name. The registry above closes both gaps; until Chat 03 wires it, nothing else in the system depends on `uploads`, and the model is not written to by any code.
 
 ---
@@ -361,7 +364,7 @@ Membership results may be cached per socket (invalidated on `CONVERSATION_UPDATE
 | Room messages | 30 days after creation |
 | Canvas strokes | 14 days |
 | Activities | TTL on optional `expiresAt` + sweeper job |
-| Upload registry rows | Unused: 24 h via `expiresAt` TTL (file in storage needs the sweeper, see 3.11). Used: kept |
+| Upload registry rows | Unused: the sweeper (Chat 03, hourly) destroys the file and deletes the row after 24 h; `expiresAt` TTL at 48 h is only a backstop (3.11, 13.4). Used: kept |
 | Orphaned uploads | Weekly job compares storage ids to `messages.attachments.publicId` (Chat 08, later) |
 
 ## 7. Connection & Operational Settings (`config/db.js`)
@@ -449,3 +452,80 @@ Rule applied: nothing consumed by running code was changed, because it cannot be
 **Risks to watch on that first run:** (a) the existing `models.test.js` index assertions were updated for the new FocusRoom and Canvas indexes; (b) the `explain()` assertion for the hosted-rooms count checks the index name `hostId_1_status_1_createdAt_-1` and may need adjusting if the planner picks another plan on a small collection; (c) on a database that already has the old `{ hostId, createdAt }` or `{ sessionId, seq }` indexes, `syncIndexes()` replaces them.
 
 **Open for others:** Chat 03: wire the `Upload` registry (write on upload, claim on send) or decide to keep path-proof only; decide on the orphan sweeper. Chat 00: confirm the `expiresAt` deviation from A5.
+
+
+---
+
+## 13. Chat 00 Decisions on v1.2 (2026-11-26)
+**Approved: v1.2** (stroke epoch, FocusRoom index, Friendship hook, Upload model). Evidence: the owner ran the full backend suite on real MongoDB: 352 of 353 pass; the one failure is a timing flake in Chat 04's test (see `IMPLEMENTATION_STATUS.md`), and the Chat 05 tests (`dbReview` 20, `models` 15) pass, including the Canvas clear race. Chat 00 read the schema and the Upload model; Chat 00 did not run anything.
+1. **Upload `expiresAt` deviation from A5: approved.** A TTL index cannot be conditional on `usedAt: null`, so the claim removes `expiresAt`. Same effect.
+2. **Wire the registry: decided.** Chat 03 writes the row in `POST /uploads` and claims it in `CHAT_MESSAGE`, exactly as 3.11 says. Reason: the path-proof check does not enforce single use, and deleting one message would destroy a file that another message still shows. The path check may stay as a second, cheap check; the registry claim is the authority.
+3. **Retry rule (new):** `CHAT_MESSAGE` dedupes on `(conversationId, clientId)` and returns the original message. That dedupe check must run **before** the attachment claim. Otherwise a retry after a lost ACK finds the files already used and fails with `FORBIDDEN`. Chat 03 needs a test: send with an attachment, replay the same `clientId`, expect the same message and no error.
+4. **Orphan sweeper: decided, with a change to the TTL.** A TTL that deletes the row at 24 h would remove the evidence before any sweeper could destroy the file in storage. So: the sweeper (`jobs/uploadSweeper.js`, written by Chat 03, scheduled with the other jobs) runs hourly, takes unused rows older than 24 h, destroys the file in storage, then deletes the row; the TTL becomes a backstop at **48 h** (`UPLOAD_UNUSED_TTL_SEC`, a one-line change in `Upload.js` by Chat 05 or 03). The sweeper also deletes rows with `usedAt` set that no message references (a claim whose message insert crashed after the claim, before the release). It must log, not throw, when storage deletion fails, and retry next hour. Needed before real users, not before development testing.
+5. **Deploy:** `npm run db:sync-indexes` (FocusRoom index changed; Upload and stroke indexes are new). Chat 08 adds it to the deploy checklist.
+
+---
+
+## 14. Chat 05 Follow-up to Section 13 (2026-11-26)
+**Done:** `UPLOAD_UNUSED_TTL_SEC` is now 48 h (`Upload.js`); 3.11 and the Section 6 retention row rewritten to match (sweeper at 24 h, TTL backstop at 48 h); the Upload default-expiry test now expects about 48 h. ESLint clean; a no-database check confirmed the default `expiresAt` is 48.00 h ahead.
+**Not run here (no MongoDB):** the suite. Owner: `npm test` in `backend/`; only the "Upload registry" test in `dbReview.test.js` is affected by this change.
+**For Chat 03 (from 13.2 to 13.4, nothing for Chat 05 to build):** the claim in `CHAT_MESSAGE` runs after the `(conversationId, clientId)` dedupe; the sweeper must also treat `usedAt`-set rows that no message references as orphans. Both need tests on their side. Index note: the sweeper query `{ usedAt: null, createdAt: { $lt: cutoff } }` has no dedicated index; at v1 registry sizes a scan is fine. If the registry grows, Chat 05 adds `{ usedAt: 1, createdAt: 1 }` on request.
+
+---
+
+## 15. Chat 05 Review of Chat 03's Upload Registry Work (2026-12-04)
+Method: read `Upload.js` and the other models (byte-identical to v1.2), `attachment.service.js` and `jobs/uploadSweeper.js` against Sections 3.11 and 13, and Chat 03's report (387 of 387 tests on real MongoDB, reported by Chat 03). **I did not run Chat 03's code or tests** (no MongoDB in this environment), so this is a review by reading, not a test result.
+
+**Verdict: the database side is correct. No model change is required.** Checked and found right:
+- Claim filter `{ url, uploaderId, usedAt: null }` is served by the unique `{ url }` index; one document, one atomic update, so exactly one claimer wins. `$unset: { expiresAt }` takes the row out of the TTL.
+- Release restores `expiresAt = createdAt + 48 h` using the real `createdAt`; restoring only if `usedAt` still equals the claimer's own timestamp stops a release from undoing someone else's claim.
+- Sweeper Rule A: `expiresAt < runAt + 24 h` is exactly "unused for more than 24 h" (`expiresAt = createdAt + 48 h`), and it uses the `expiresAt` index. It claims before destroying, so a file cannot be both sent and destroyed. The constructor refuses `unusedAfterMs >= TTL`, which protects the "TTL is only a backstop" rule.
+- Sweeper Rule B: the `_id` lower bound (`since - 48 h - 1 min`) is safe because an unused row is claimed at most 48 h after creation. A failed destroy bumps `usedAt`, so the row re-enters the next window.
+- Message `_id` is created after the claim (order: dedupe, replyTo, claim, insert), so the message id time is never earlier than `usedAt`; the 5 s margin covers clock skew between instances.
+- Edge, accepted: if a release happens for a row older than 48 h, the restored `expiresAt` is in the past and the TTL deletes the row at once. That row would normally be gone already; the file is then left to the weekly job.
+
+**Findings**
+| # | Finding | Severity | Status |
+|---|---|---|---|
+| 1 | Rule B calls `referenced()` for **every used upload in the 26 h window**, not only orphans. Each call scans all messages created within a 2-minute window around the claim, filtering on `attachments.publicId`, which has no index. Cost grows as (used uploads per day) x (messages per 2 minutes). Negligible at v1, a real cost at scale. It also assumes the message insert happens within 120 s of the claim; a database stall longer than that could make a live attachment look orphaned. | low now, grows with traffic | **Proposal P1** |
+| 2 | Chat 03 suggested an index on `uploads.usedAt`. That would only make the Rule B candidate scan exact; it does not touch finding 1 and adds a write cost to every upload. | none | **Not recommended; P1 is the better index** |
+| 3 | Rule A filters on `expiresAt` but sorts on `_id`; the planner may choose a scan of the `_id` index over used rows. At v1 sizes either plan is fine. | low | Check `explain()` if the registry grows; fix by cursoring on `(expiresAt, _id)` |
+
+**Proposal P1 (needs Chat 00 approval; not applied, because `Message` is used by running code and I cannot re-run the suite here):**
+```js
+messageSchema.index({ 'attachments.publicId': 1 },
+  { partialFilterExpression: { 'attachments.publicId': { $exists: true } } });
+```
+Only messages that have at least one attachment are indexed (text-only messages and empty `attachments` arrays are excluded), so the index is small. With it, "is this file referenced by a message" becomes one exact index lookup, and Chat 03 can drop the `_id` time window and the 120 s assumption in `referenced()`. It also serves any future lookup of a message by file. Needs `npm run db:sync-indexes` on deploy. Test to add on approval: an `explain()` assertion that `Message.exists({ 'attachments.publicId': x })` uses this index, and a test that text-only messages are not in it.
+
+### B4 (refresh-token reuse leeway): database facts for Chat 00
+Chat 03 asked whether B4 needs a `RefreshToken` field. **It does not.** The existing chain already holds what the leeway rule needs: rotation sets `revokedAt` on the old token (that is the rotation time) and `replacedBy` on it (that is its successor). So "the presented token is the immediate predecessor of the family's head and was rotated at most 10 s ago" is: presented token has `revokedAt > now - 10 s` and `replacedBy` set, and the token it points to is unrevoked and has no `replacedBy` of its own. The `currentHash / previousHash / rotatedAt` family record in B4 is therefore unnecessary. A token revoked by logout or revoke-all has no `replacedBy` or a revoked head, so it can never use the leeway (correct).
+
+What the leeway **cannot** do is the part of B4 that says "issue the family's current refresh token": tokens are stored only as hashes, so an earlier-issued raw token cannot be returned. Options, with their database cost:
+- **Option 1, rotate again from the head (recommended; no schema change).** Inside the leeway, atomically claim the head (`findOneAndUpdate({ _id: head, revokedAt: null }, { $set: { revokedAt: now } })`), insert a new head, and set `replacedBy` on the claimed head. The other tab's token then becomes the head's predecessor and gets its own 10 s leeway. Each leeway use needs a fresh head claim, so a replay cannot extend its window beyond 10 s per legitimate rotation. Cost: a request that loses the head-claim race must re-read and retry once instead of treating the loss as theft; otherwise two stale tabs refreshing together log the user out.
+- **Option 2, keep the successor's raw token for 10 s.** Needs a small separate collection (`{ tokenId, enc, expiresAt }` with a 15 s TTL, value encrypted with a server key), because a TTL cannot unset a field inside the token document. More moving parts and a new secret to manage; only worth it if returning the same token matters.
+Chat 00 decides the option; Chat 05 will write the schema section if Option 2 is chosen. Under Option 1, no database work is needed from Chat 05.
+
+### Open / next
+- Chat 00: decide P1; decide B4 option; B5 gaps and Canvas gate (a) are not database items.
+- Chat 03: nothing further from Chat 05; canvas service stays blocked on Chat 00's release.
+
+
+---
+
+## 16. Chat 00 Decisions on Sections 14 and 15 (2026-12-04)
+1. **P1 approved: add to `Message`** `messageSchema.index({ 'attachments.publicId': 1 }, { partialFilterExpression: { 'attachments.publicId': { $exists: true } } })`. Chat 05 applies it with the two tests it proposed (explain uses the index; text-only messages are not in it) and updates 3.5. Deploy order: index first (`npm run db:sync-indexes`), then Chat 03 simplifies `referenced()` (drops the `_id` window and the 120 s assumption). Until the index exists in production, the window stays.
+2. **The `uploads.usedAt` index: rejected.** Finding 3 (sweeper Rule A sort): deferred; check `explain()` if the registry grows.
+3. **B4 needs no `RefreshToken` field: confirmed.** Option 1 chosen (`CONTRACT_DECISIONS.md` B4, G2). Chat 05 writes nothing for B4.
+4. Section 15's review is by reading; Chat 03 reports 387 of 387 tests on real MongoDB. Chat 00 ran nothing.
+
+---
+
+## 17. Chat 05 Report on Section 16 (2026-12-04, v1.3)
+**Done:** P1 applied to `Message` (index above, 3.5 updated). Tests added: in `dbReview.test.js` a "P1" group with three tests (the reference lookup is true for referenced files and null for unknown ids; `explain()` of the lookup shows the `attachments.publicId_1` index and no COLLSCAN; text-only messages and empty arrays are not in the index, checked by hinting the index and requiring `totalKeysExamined <= number of attachment entries` with 40 text-only messages in the collection); in `models.test.js` the index definition (partial filter exact, not sparse). No B4 work (Section 16 item 3).
+
+**Verified:** ESLint clean on the models and both test files; the three Message index definitions printed from the schema as intended. **NOT RUN here: the suite** (no MongoDB in this environment). Owner: `npm test` in `backend/`.
+
+**Risks on that first run:** the third P1 test relies on MongoDB's index statistics for a hinted partial-index scan (`totalKeysExamined`); if a server version reports it differently the assertion may need a small adjustment, but the model itself is a plain partial index. If the `explain()` test fails because the planner prefers another plan on a tiny collection, tell me the output.
+
+**Deploy order (Chat 00 / Chat 08):** 1) deploy this change and run `npm run db:sync-indexes`; 2) confirm the index exists (`db.messages.getIndexes()` shows `attachments.publicId_1`); 3) then Chat 03 simplifies `referenced()`. Nobody removes the `_id` window before step 2.

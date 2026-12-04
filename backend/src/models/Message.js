@@ -31,6 +31,10 @@ const messageSchema = new Schema({
 }, { timestamps: true });
 
 messageSchema.index({ conversationId: 1, _id: -1 });
+// v1.3 (P1, approved by Chat 00): "is this file referenced by a message" as one exact lookup (upload sweeper, DATABASE_SCHEMA 3.5/16).
+// Partial: only messages that have at least one attachment are indexed; text-only messages and empty `attachments` arrays are not.
+// Deploy: npm run db:sync-indexes BEFORE Chat 03 removes the _id time window in uploadSweeper.referenced().
+messageSchema.index({ 'attachments.publicId': 1 }, { partialFilterExpression: { 'attachments.publicId': { $exists: true } } });
 messageSchema.index({ conversationId: 1, clientId: 1 },
   { unique: true, partialFilterExpression: { clientId: { $type: 'string' } } });
 

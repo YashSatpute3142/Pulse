@@ -48,6 +48,9 @@ describe('indexes match DATABASE_SCHEMA.md', () => {
     const c = find(ix, { conversationId: 1, clientId: 1 });
     expect(c.unique).toBe(true);
     expect(c.partialFilterExpression).toEqual({ clientId: { $type: 'string' } });
+    const a = find(ix, { 'attachments.publicId': 1 }); // v1.3 (P1)
+    expect(a.partialFilterExpression).toEqual({ 'attachments.publicId': { $exists: true } });
+    expect(a.sparse).toBeFalsy();
   });
   it('activities, focusrooms, roommessages, polls, canvas', async () => {
     expect(find(await indexes(M.Activity), { userId: 1 }).unique).toBe(true);
