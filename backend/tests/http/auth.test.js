@@ -193,10 +193,11 @@ describe('POST /auth/refresh: rotation and reuse detection', () => {
     expect((await refreshWith(rt2)).status).toBe(200); // the new one works
   });
 
-  it('reusing a rotated token => 401 TOKEN_REUSED and the WHOLE family is revoked (even the newest token)', async () => {
+  it('reusing a rotated token OUTSIDE the leeway => 401 TOKEN_REUSED and the WHOLE family is revoked (even the newest token)', async () => {
     const { rt, user } = await registerUser(http);
     const rt2 = cookieValue((await refreshWith(rt)).headers['set-cookie']);
     const rt3 = cookieValue((await refreshWith(rt2)).headers['set-cookie']);
+    await RefreshToken.updateMany({ userId: user.id, revokedAt: { $ne: null } }, { $set: { revokedAt: new Date(Date.now() - 60_000) } }); // outside the 10 s reuse leeway (B4)
 
     const reuse = await refreshWith(rt); // attacker replays the oldest token
     expect(reuse.status).toBe(401);
@@ -213,15 +214,21 @@ describe('POST /auth/refresh: rotation and reuse detection', () => {
     const second = await http().post(`${A}/login`).send({ identifier: a.payload.email, password: a.payload.password });
     const otherDevice = cookieValue(second.headers['set-cookie']);
     const r2 = cookieValue((await refreshWith(a.rt)).headers['set-cookie']);
+    await RefreshToken.updateMany({ userId: a.user.id, revokedAt: { $ne: null } }, { $set: { revokedAt: new Date(Date.now() - 60_000) } }); // outside the leeway
     expect((await refreshWith(a.rt)).body.error.code).toBe('TOKEN_REUSED');
     expect(r2).toBeTruthy();
     expect((await refreshWith(otherDevice)).status).toBe(200);
   });
 
-  it('race: two refreshes with the same token at once => exactly one succeeds', async () => {
-    const { rt } = await registerUser(http);
+  it('race: two refreshes with the same token at once => one wins the token, the other is a benign race (B4) and rotates again from the head: both 200, one linear chain, one live head', async () => {
+    const { rt, user } = await registerUser(http);
     const [x, y] = await Promise.all([refreshWith(rt), refreshWith(rt)]);
-    expect([x.status, y.status].sort()).toEqual([200, 401]);
+    expect([x.status, y.status]).toEqual([200, 200]);
+    expect(cookieValue(x.headers['set-cookie'])).not.toBe(cookieValue(y.headers['set-cookie']));
+    const docs = await RefreshToken.find({ userId: user.id }).lean();
+    expect(docs).toHaveLength(3);
+    expect(docs.filter((d) => !d.revokedAt)).toHaveLength(1); // exactly one head
+    expect(docs.filter((d) => d.replacedBy)).toHaveLength(2); // linear chain
   });
 
   it('401 UNAUTHENTICATED (not reuse) with no cookie, a garbage cookie, or an expired token', async () => {
@@ -339,6 +346,88 @@ describe('CSRF / origin protection of cookie endpoints', () => {
     const { rt } = await registerUser(http);
     expect((await refreshWith(rt, { 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403);
     expect((await refreshWith(rt, { 'Sec-Fetch-Site': 'same-origin' })).status).toBe(200);
+  });
+});
+
+describe('B5: Origin / Referer / no-store / cookie flags on the cookie endpoints', () => {
+  const post = (path, rt, headers) => http().post(`${A}/${path}`).set('Cookie', `pulse_rt=${rt}`).set(headers);
+  const OK = 'http://localhost:5173';
+
+  it('Origin: allowlisted passes; `Origin: null`, an empty Origin and look-alikes are 403 on BOTH routes', async () => {
+    const { rt } = await registerUser(http);
+    for (const path of ['refresh', 'logout']) {
+      for (const origin of ['null', '', 'http://localhost:5173.evil.com', 'https://localhost:5173', 'http://localhost:5174', 'HTTP://LOCALHOST:5173/', `${OK}/`]) {
+        const r = await post(path, rt, { Origin: origin });
+        expect(r.status, `${path} Origin=${JSON.stringify(origin)}`).toBe(403);
+        expect(r.body.error.code).toBe('FORBIDDEN');
+      }
+    }
+    expect((await post('refresh', rt, { Origin: OK })).status).toBe(200); // the session was never touched by the rejected calls
+  });
+
+  it('no Origin: the Referer\'s origin must be allowlisted (path and query are ignored); bad, malformed and look-alike Referers are 403', async () => {
+    const { rt } = await registerUser(http);
+    for (const path of ['refresh', 'logout']) {
+      for (const referer of ['https://evil.example/', 'not a url', 'http://localhost:5173.evil.com/x', 'http://localhost:5174/x', 'null', '']) {
+        expect((await post(path, rt, { Referer: referer })).status, `${path} Referer=${JSON.stringify(referer)}`).toBe(403);
+      }
+    }
+    const ok = await post('refresh', rt, { Referer: `${OK}/chat/abc?x=1#frag` });
+    expect(ok.status).toBe(200);
+    const rt2 = cookieValue(ok.headers['set-cookie']);
+    expect((await post('logout', rt2, { Referer: `${OK}/settings` })).status).toBeLessThan(300);
+  });
+
+  it('Origin always wins over Referer in both directions', async () => {
+    const { rt } = await registerUser(http);
+    expect((await post('refresh', rt, { Origin: 'https://evil.example', Referer: `${OK}/` })).status).toBe(403);
+    expect((await post('refresh', rt, { Origin: OK, Referer: 'https://evil.example/' })).status).toBe(200);
+  });
+
+  it('neither header: non-browser clients are allowed; but a browser saying Sec-Fetch-Site: cross-site is not', async () => {
+    const a = await registerUser(http);
+    const r = await http().post(`${A}/refresh`).set('Cookie', `pulse_rt=${a.rt}`); // no Origin, no Referer (curl, mobile app)
+    expect(r.status).toBe(200);
+    const rt2 = cookieValue(r.headers['set-cookie']);
+    expect((await post('refresh', rt2, { 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403);
+    expect((await post('refresh', rt2, { 'Sec-Fetch-Site': 'same-origin' })).status).toBe(200);
+    const b = await registerUser(http);
+    expect((await http().post(`${A}/logout`).set('Cookie', `pulse_rt=${b.rt}`)).status).toBeLessThan(300);
+  });
+
+  it('Cache-Control: no-store on /auth/refresh and /auth/logout for success AND every error (200, 401, 403, 429-free paths)', async () => {
+    const { rt } = await registerUser(http);
+    const ok = await post('refresh', rt, { Origin: OK });
+    const rt2 = cookieValue(ok.headers['set-cookie']);
+    const noCookie = await http().post(`${A}/refresh`).set('Origin', OK);        // 401
+    const forbidden = await post('refresh', rt2, { Origin: 'https://evil.example' }); // 403
+    const out = await post('logout', rt2, { Origin: OK });
+    const outForbidden = await post('logout', rt2, { Origin: 'null' });
+    expect([ok.status, noCookie.status, forbidden.status, outForbidden.status]).toEqual([200, 401, 403, 403]);
+    for (const r of [ok, noCookie, forbidden, out, outForbidden]) expect(r.headers['cache-control']).toBe('no-store');
+  });
+
+  it('the refresh cookie is HttpOnly; SameSite=Lax; Path=/api/v1/auth on register, login and rotation (and cleared with the same scope)', async () => {
+    const p = sampleUser();
+    const reg = await http().post(`${A}/register`).send(p);
+    const login = await http().post(`${A}/login`).send({ identifier: p.email, password: p.password });
+    const rot = await post('refresh', cookieValue(login.headers['set-cookie']), { Origin: OK });
+    const cleared = await http().post(`${A}/refresh`).set('Origin', OK); // no cookie -> 401 clears it
+    for (const r of [reg, login, rot]) {
+      const c = r.headers['set-cookie'].find((x) => x.startsWith('pulse_rt='));
+      expect(c).toMatch(/HttpOnly/i);
+      expect(c).toMatch(/SameSite=Lax/i);
+      expect(c).toMatch(/Path=\/api\/v1\/auth/);
+      expect(c).not.toMatch(/SameSite=None/i);
+    }
+    const c = (cleared.headers['set-cookie'] || []).find((x) => x.startsWith('pulse_rt=;'));
+    if (c) { expect(c).toMatch(/SameSite=Lax/i); expect(c).toMatch(/Path=\/api\/v1\/auth/); }
+  });
+
+  it('other routes are not forced to no-store (only the two cookie endpoints are)', async () => {
+    const { accessToken } = await registerUser(http);
+    const me = await http().get(`${A}/me`).set(bearer(accessToken));
+    expect(me.headers['cache-control']).not.toBe('no-store');
   });
 });
 

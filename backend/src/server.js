@@ -3,6 +3,7 @@ import { env } from './config/env.js';
 import { connectDb, disconnectDb } from './config/db.js';
 import { createApp } from './app.js';
 import { createWsServer } from './ws/index.js';
+import { createUploadSweeper } from './jobs/uploadSweeper.js';
 import { logger } from './utils/logger.js';
 
 export async function startServer() {
@@ -12,7 +13,10 @@ export async function startServer() {
 
   const wsServer = createWsServer(server); // native ws on the same http.Server (Chat 04)
 
+  const uploadSweeper = createUploadSweeper({ logger }); // hourly: unused uploads and orphans (DATABASE_SCHEMA 3.11)
+
   await new Promise((resolve) => server.listen(env.PORT, resolve));
+  uploadSweeper.start();
   logger.info({ port: env.PORT, env: env.NODE_ENV }, 'pulse backend listening');
 
   let closing = false;
@@ -22,6 +26,7 @@ export async function startServer() {
     logger.info({ signal }, 'shutting down');
     const force = setTimeout(() => process.exit(1), 10_000);
     force.unref();
+    await uploadSweeper.stop();
     await wsServer.close();
     server.close(async () => {
       await disconnectDb();

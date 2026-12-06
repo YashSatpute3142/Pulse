@@ -1,6 +1,6 @@
 # Pulse backend (Chat 03)
 
-Node 20+ · Express 5 (ESM) · Mongoose 8 · zod · JWT + rotating refresh tokens. HTTP + services. `src/ws/*` (WebSocket, native `ws`) belongs to Chat 04; Phase 3 (core + messaging) is built, see `src/ws/handlers/README.md`.
+Node 20+ · Express 5 (ESM) · Mongoose 8 · zod · JWT + rotating refresh tokens. HTTP only: `src/ws/*` belongs to Chat 04.
 
 ```
 cp .env.example .env     # set a real MONGODB_URI and two different secrets
@@ -16,10 +16,18 @@ npm run db:sync-indexes  # REQUIRED in production (autoIndex is off there)
 `/friends` (list, requests, request/accept/decline, remove, block/unblock), `/conversations` (list, direct, group, patch, members, mute, `:id/messages`, `messages/:mid`, `:id/read`, `:id/read-state`), `POST /uploads`.
 `/activity/{me,feed}`, `/focus-rooms` (list, `:id`, `:id/messages`), `/polls/:id`, `/sparks/random`. (Built at the owner's instruction; ARCHITECTURE section 7 lists Chat 06, pending Chat 00.)
 
+## Upload registry and sweeper (DATABASE_SCHEMA 3.11, CONTRACT_DECISIONS A5/F2)
+- `POST /uploads` inserts `{ uploaderId, kind, url, publicId }` after the storage upload (if the insert fails, the file is removed from storage).
+- `CHAT_MESSAGE` attachments are **claimed** atomically (`attachment.service.claimAttachments`); unknown url, someone else's file, or an already-used file is `FORBIDDEN`. `publicId` and `kind` come from the registry row. The `pulse/<userId>/` path check stays as a second, cheap check.
+- `(conversationId, clientId)` dedupe runs **before** the claim, so a replay after a lost ACK returns the original message. If the insert fails after the claim, the claim is released.
+- `jobs/uploadSweeper.js` (started in `server.js`, hourly, first run 60 s after boot): destroys unused uploads older than 24 h, then deletes the row; also cleans orphans (claimed, no message). Storage failures are logged and retried next run. `UPLOAD_UNUSED_TTL_SEC` (48 h) is only a backstop.
+- Storage adapters' `destroy()` now returns `[{ publicId, ok }]` (never throws) so failures are visible to the sweeper.
+- **Deploy:** run `npm run db:sync-indexes` (FocusRoom index changed; `Upload` and canvas stroke indexes are new).
+
 ## Tests
 `npm test` starts a **real mongod** (`$MONGOD_BIN`, else `mongod` on PATH, else downloads one through `mongodb-memory-server`), or uses
 `$MONGODB_TEST_URI` if set. Each test file gets its own database. `tests/unit/*` need no database; `tests/http/*` are
-integration tests (supertest -> Express -> real MongoDB). Only file storage is faked in upload/message tests (`createFakeStorage`); the database is always real.
+integration tests (supertest -> Express -> real MongoDB). Only file storage is faked in upload/message/sweeper tests (`createFakeStorage`); the database is always real.
 
 ## For Chat 04 (WebSocket)
 - `services/ticket.service.js` -> `consumeTicket(ticket)` returns `{ userId }` once, or `null`. Use it in the upgrade handler.
@@ -32,5 +40,5 @@ integration tests (supertest -> Express -> real MongoDB). Only file storage is f
 ## Models
 `src/models/*` are provisional: see `src/models/README.md` (Chat 05 review pending).
 
-## WebSocket (Chat 04, Phase 3)
-`src/ws/index.js` `createWsServer(httpServer)` is attached in `server.js` and closed first on shutdown. Protocol: `docs/WEBSOCKET_PROTOCOL.md` (Section 14 lists clarifications). Tests: `tests/ws/*` use a real `ws` client against the real app and real MongoDB.
+## Canvas service
+`src/services/canvas.service.js` (schema 3.10 v1.2): `authorize`, `getState`, `currentEpoch`, `persistStroke`, `clear`, `clearAs`. WS handlers (Chat 04) call it; tests in `tests/http/canvas.test.js`.

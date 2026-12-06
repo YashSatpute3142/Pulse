@@ -13,6 +13,9 @@ const schema = z
     JWT_REFRESH_SECRET: z.string().min(16, 'JWT_REFRESH_SECRET must be at least 16 characters'),
     ACCESS_TOKEN_TTL: z.string().regex(/^\d+[smhd]$/, 'use e.g. 15m').default('15m'),
     REFRESH_TOKEN_TTL: z.string().regex(/^\d+[smhd]$/, 'use e.g. 7d').default('7d'),
+    // CONTRACT_DECISIONS B4: a just-rotated token re-presented within this many seconds (multi-tab race, lost response) is rotated again from
+    // the family head instead of being treated as theft. 0 turns the leeway off.
+    REFRESH_REUSE_LEEWAY_SEC: z.coerce.number().int().min(0).max(60).default(10),
     WS_TICKET_TTL_SEC: int(30),
     CLIENT_ORIGINS: z.string().min(1, 'CLIENT_ORIGINS is required'),
     COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).optional(),
@@ -63,8 +66,9 @@ export function parseEnv(source = process.env) {
   }
   const e = parsed.data;
   const prod = e.NODE_ENV === 'production';
-  // Owner decision: Lax in development, None in production (cross-site Vercel -> Render).
-  const sameSite = e.COOKIE_SAMESITE ?? (prod ? 'none' : 'lax');
+  // CONTRACT_DECISIONS B5: Lax by default everywhere (Vercel rewrite or one registrable domain keeps the cookie first-party).
+  // SameSite=None is a last resort for a true cross-site deployment: set COOKIE_SAMESITE=none explicitly (it forces Secure).
+  const sameSite = e.COOKIE_SAMESITE ?? 'lax';
   return Object.freeze({
     ...e,
     CLIENT_ORIGINS_LIST: Object.freeze(e.CLIENT_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)),

@@ -70,7 +70,8 @@ export function captureEvents(name) {
 /** MOCKED file storage (Cloudinary is unreachable from the test environment). Everything else in upload tests is real. */
 export function createFakeStorage() {
   const fake = {
-    uploaded: [], destroyed: [],
+    uploaded: [], destroyed: [], destroyAttempts: [],
+    failDestroy: false, // true, or a Set of publicIds: simulates a storage outage on delete
     async upload({ buffer, kind, ext, userId }) {
       const rand = crypto.randomBytes(9).toString('base64url');
       const publicId = kind === 'image' ? `pulse/${userId}/${rand}` : `pulse/${userId}/${rand}.${ext}`;
@@ -78,7 +79,15 @@ export function createFakeStorage() {
       fake.uploaded.push({ publicId, kind, bytes: buffer.length });
       return { url, publicId, ...(kind === 'image' ? { width: 640, height: 480 } : {}) };
     },
-    async destroy(items) { fake.destroyed.push(...items); },
+    async destroy(items) {
+      return items.map((i) => {
+        fake.destroyAttempts.push(i);
+        const fails = fake.failDestroy === true || (fake.failDestroy instanceof Set && fake.failDestroy.has(i.publicId));
+        if (fails) return { publicId: i.publicId, ok: false, error: 'simulated outage' };
+        fake.destroyed.push(i);
+        return { publicId: i.publicId, ok: true };
+      });
+    },
   };
   return fake;
 }

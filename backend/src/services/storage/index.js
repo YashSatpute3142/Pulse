@@ -4,7 +4,7 @@ import { createCloudinaryStorage } from './cloudinaryStorage.js';
 /**
  * File storage adapter interface (so tests can inject a fake and Cloudinary stays swappable):
  *   upload({ buffer, kind: 'image'|'file', ext, userId, mime, name }) -> { url, publicId, width?, height? }
- *   destroy([{ publicId, kind }]) -> void   (best effort)
+ *   destroy([{ publicId, kind }]) -> [{ publicId, ok, error? }]   (never throws; a missing file counts as ok)
  * publicIds are always namespaced `pulse/<userId>/<random>`; the owner check in attachment.service relies on that.
  */
 let storage = null;

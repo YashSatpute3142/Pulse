@@ -2,7 +2,7 @@
 
 **Chat 05 review status (2026-11-26):** done by reading; 9 non-Canvas models match `DATABASE_SCHEMA.md` and were left unchanged. `CanvasSession` and `CanvasStroke` were finalized by Chat 05 (schema v1.1, section 3.10). The database-level checks in `tests/http/dbReview.test.js` are written but **not yet run** (no MongoDB in the review environment). Findings and proposals: `DATABASE_SCHEMA.md` section 10.
 
-**v1.2 (2026-11-26, Chat 00 approved):** Canvas stroke `epoch`; FocusRoom index `{hostId,status,createdAt}` (run `npm run db:sync-indexes` on deploy); Friendship `userA < userB` hook; new `Upload` registry model (not yet used by any service). Details: `DATABASE_SCHEMA.md` Sections 3.10, 3.11, 12.
+**v1.2 (2026-11-26, Chat 00 approved):** Canvas stroke `epoch`; FocusRoom index `{hostId,status,createdAt}` (run `npm run db:sync-indexes` on deploy); Friendship `userA < userB` hook; new `Upload` registry model (**wired by Chat 03 on 2026-12-01**: written by `POST /uploads`, claimed by `CHAT_MESSAGE`, cleaned by `jobs/uploadSweeper.js`; the model itself was not changed). Details: `DATABASE_SCHEMA.md` Sections 3.10, 3.11, 12.
 
 History below is from Chat 03's original note.
 

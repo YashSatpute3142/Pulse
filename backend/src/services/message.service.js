@@ -7,7 +7,8 @@ import { toMessage, previewText } from '../utils/serializers.js';
 import { events, EVENTS } from '../utils/events.js';
 import { LIMITS } from '../constants/limits.js';
 import { loadConversationForMember, myMembership, isAdminRole, areFriends, getRelation } from './access.service.js';
-import { verifyAttachments, destroyAttachments } from './attachment.service.js';
+import { claimAttachments, destroyAttachments } from './attachment.service.js';
+import { Upload } from '../models/Upload.js';
 
 const MAX_TEXT = 4000;
 const MAX_REACTIONS = 20; // distinct emoji per message (DATABASE_SCHEMA principle 1)
@@ -114,9 +115,13 @@ export async function sendMessage(actorId, { conversationId, clientId, text = ''
 
   const memberIds = activeIds(conv);
 
-  if (clientId) { // fast path for retries
-    const dup = await Message.findOne({ conversationId, senderId: actorId, clientId }).lean();
-    if (dup) return { message: (await serializeMany([dup]))[0], memberIds, duplicate: true };
+  // Idempotency FIRST (CONTRACT_DECISIONS F2.3): a retry after a lost ACK must return the original message, and by then its
+  // attachments are already claimed, so the claim below would fail with FORBIDDEN. The dedupe therefore runs before the claim.
+  const findOriginal = () => Message.findOne({ conversationId, senderId: actorId, clientId }).lean();
+  const asDuplicate = async (m) => ({ message: (await serializeMany([m]))[0], memberIds, duplicate: true });
+  if (clientId) {
+    const dup = await findOriginal();
+    if (dup) return asDuplicate(dup);
   }
 
   if (replyTo) {
@@ -124,19 +129,34 @@ export async function sendMessage(actorId, { conversationId, clientId, text = ''
     if (!target) throw ApiError.validation('The message you are replying to was not found.', { replyTo: 'Not found.' });
   }
 
-  const verified = verifyAttachments(actorId, attachments);
-  const type = verified.length ? (verified.every((a) => a.kind === 'image') ? 'image' : 'file') : 'text';
+  let claim;
+  try {
+    claim = await claimAttachments(actorId, attachments);
+  } catch (err) {
+    // Two identical sends racing: the winner holds the claim but may not have inserted yet. Give it a moment before giving up,
+    // so the loser returns the winner's message instead of a spurious FORBIDDEN.
+    if (clientId && err?.code === 'FORBIDDEN' && attachments?.length) {
+      for (let i = 0; i < 5; i += 1) {
+        await new Promise((r) => { setTimeout(r, 40); });
+        const dup = await findOriginal();
+        if (dup) return asDuplicate(dup);
+      }
+    }
+    throw err;
+  }
+  const type = claim.records.length ? (claim.records.every((a) => a.kind === 'image') ? 'image' : 'file') : 'text';
 
   let doc;
   try {
     doc = await Message.create({
-      conversationId, senderId: actorId, type, text: body, attachments: verified,
+      conversationId, senderId: actorId, type, text: body, attachments: claim.records,
       replyTo: replyTo || null, ...(clientId ? { clientId } : {}),
     });
   } catch (err) {
+    await claim.release().catch(() => {}); // the message does not exist, so the files must become claimable again
     if (err?.code === 11000 && clientId) { // two identical sends raced: the loser returns the winner
-      const winner = await Message.findOne({ conversationId, senderId: actorId, clientId }).lean();
-      if (winner) return { message: (await serializeMany([winner]))[0], memberIds, duplicate: true };
+      const winner = await findOriginal();
+      if (winner) return asDuplicate(winner);
       // The unique index is (conversationId, clientId) per DATABASE_SCHEMA: another member already used this clientId.
       throw ApiError.conflict('clientId already used in this conversation.', { clientId: 'Already used.' });
     }
@@ -196,12 +216,16 @@ export async function deleteMessage(actorId, messageId) {
   if (msg.deletedAt) return { conversationId: String(conv._id), messageId: String(msg._id), deletedAt: msg.deletedAt, memberIds: activeIds(conv) };
 
   const files = msg.attachments.map((a) => ({ publicId: a.publicId, kind: a.kind }));
+  const urls = msg.attachments.map((a) => a.url);
   msg.deletedAt = new Date();
   msg.text = '';
   msg.attachments = [];
   await msg.save();
   await Conversation.updateOne({ _id: conv._id, 'lastMessage.messageId': msg._id }, { $set: { 'lastMessage.preview': 'Message deleted' } }, { timestamps: false });
-  await destroyAttachments(files);
+  const destroyed = new Set(await destroyAttachments(files));
+  // The registry row is dead evidence once its file is gone; keep it if the storage deletion failed (the sweeper retries via the orphan rule).
+  const gone = urls.filter((_, i) => destroyed.has(files[i].publicId));
+  if (gone.length) await Upload.deleteMany({ url: { $in: gone }, usedAt: { $ne: null } }).catch(() => {});
   return { conversationId: String(conv._id), messageId: String(msg._id), deletedAt: msg.deletedAt, memberIds: activeIds(conv) };
 }
 

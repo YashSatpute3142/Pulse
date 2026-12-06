@@ -30,11 +30,23 @@ describe('parseEnv', () => {
     expect(e.COOKIE_SAMESITE).toBe('lax');
     expect(e.COOKIE_SECURE).toBe(false);
   });
-  it('production: SameSite=None and Secure by default (owner decision)', () => {
+  it('production: SameSite=Lax by default (B5), Secure; SameSite=None only when asked for explicitly, and it forces Secure', () => {
     const e = parseEnv(prod);
-    expect(e.COOKIE_SAMESITE).toBe('none');
+    expect(e.COOKIE_SAMESITE).toBe('lax');
     expect(e.COOKIE_SECURE).toBe(true);
+    const none = parseEnv({ ...prod, COOKIE_SAMESITE: 'none' });
+    expect(none.COOKIE_SAMESITE).toBe('none');
+    expect(none.COOKIE_SECURE).toBe(true);
+    expect(parseEnv({ ...base, COOKIE_SAMESITE: 'none' }).COOKIE_SECURE).toBe(true); // browsers require Secure with SameSite=None
+    expect(parseEnv({ ...prod, COOKIE_SAMESITE: 'strict' }).COOKIE_SAMESITE).toBe('strict');
   });
+  it('REFRESH_REUSE_LEEWAY_SEC: default 10, 0 turns it off, rejects negatives, non-numbers and more than 60', () => {
+    expect(parseEnv(base).REFRESH_REUSE_LEEWAY_SEC).toBe(10);
+    expect(parseEnv({ ...base, REFRESH_REUSE_LEEWAY_SEC: '0' }).REFRESH_REUSE_LEEWAY_SEC).toBe(0);
+    expect(parseEnv({ ...base, REFRESH_REUSE_LEEWAY_SEC: '60' }).REFRESH_REUSE_LEEWAY_SEC).toBe(60);
+    for (const bad of ['-1', '61', 'abc', '1.5']) expect(() => parseEnv({ ...base, REFRESH_REUSE_LEEWAY_SEC: bad })).toThrow();
+  });
+
   it('fails fast listing every problem', () => {
     expect(() => parseEnv({})).toThrow(/MONGODB_URI[\s\S]*JWT_ACCESS_SECRET[\s\S]*CLIENT_ORIGINS/);
   });

@@ -13,9 +13,10 @@ Owner: Chat 08 (DevOps), contributions from 03. Version 1.0.
 | `JWT_REFRESH_SECRET` | yes | 64+ random chars, **different** from access | Signs/hashes refresh tokens, secret |
 | `ACCESS_TOKEN_TTL` | no | `15m` | |
 | `REFRESH_TOKEN_TTL` | no | `7d` | |
+| `REFRESH_REUSE_LEEWAY_SEC` | no | `10` | Reuse leeway for rotated refresh tokens (CONTRACT_DECISIONS B4). `0` = off (any reuse revokes the family). Max 60. |
 | `WS_TICKET_TTL_SEC` | no | `30` | |
 | `CLIENT_ORIGINS` | yes | `http://localhost:5173,https://pulse.vercel.app` | Comma-separated CORS and WS origin allowlist (no wildcards in production) |
-| `COOKIE_SAMESITE` | no | `lax` dev, `none` prod (cross-site) | See cookie decision in `ARCHITECTURE.md` |
+| `COOKIE_SAMESITE` | no | `lax` (all environments) | CONTRACT_DECISIONS B5: keep `lax` behind a Vercel rewrite or on one registrable domain. `none` only as a last resort for a true cross-site deployment (forces `Secure`; unreliable on Safari) |
 | `COOKIE_DOMAIN` | no | empty | Only if sharing a parent domain |
 | `TRUST_PROXY` | no | `1` on Render | Express `trust proxy` for correct IPs and secure cookies |
 | `CLOUDINARY_CLOUD_NAME` | yes | | |
@@ -45,6 +46,7 @@ JWT_ACCESS_SECRET=change-me-access
 JWT_REFRESH_SECRET=change-me-refresh
 ACCESS_TOKEN_TTL=15m
 REFRESH_TOKEN_TTL=7d
+REFRESH_REUSE_LEEWAY_SEC=10
 WS_TICKET_TTL_SEC=30
 CLIENT_ORIGINS=http://localhost:5173
 COOKIE_SAMESITE=lax

@@ -18,8 +18,17 @@ export function createCloudinaryStorage(env) {
       return { url: result.secure_url, publicId: result.public_id, width: result.width, height: result.height };
     },
 
+    // Never throws. Returns one { publicId, ok } per item so callers (the upload sweeper) can tell a failed deletion from a done one.
+    // Cloudinary answers { result: 'ok' } or { result: 'not found' } (already gone = success); anything else, or a rejection, is a failure.
     async destroy(items) {
-      await Promise.allSettled(items.map((i) => cloudinary.uploader.destroy(i.publicId, { resource_type: i.kind === 'image' ? 'image' : 'raw' })));
+      return Promise.all(items.map(async (i) => {
+        try {
+          const r = await cloudinary.uploader.destroy(i.publicId, { resource_type: i.kind === 'image' ? 'image' : 'raw' });
+          return { publicId: i.publicId, ok: r?.result === 'ok' || r?.result === 'not found' };
+        } catch (error) {
+          return { publicId: i.publicId, ok: false, error: error?.message };
+        }
+      }));
     },
   };
 }
