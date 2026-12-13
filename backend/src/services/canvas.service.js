@@ -19,6 +19,7 @@ import { loadConversationForMember, myMembership, isAdminRole } from './access.s
 
 export { CANVAS_MAX_STROKES };
 const OWNER_TYPES = ['conversation', 'room'];
+const WRITABLE_ROOM_STATUSES = ['lobby', 'running'];
 
 const idStr = (v) => String(v);
 const isDuplicateKey = (e) => e && (e.code === 11000 || /E11000/.test(e.message || ''));
@@ -33,22 +34,28 @@ function checkOwner(ownerType, ownerId) {
 }
 
 /**
- * Who may use this canvas. Throws NOT_FOUND for a conversation the user is not an active member of (existence hidden, same as the HTTP
- * routes) and FORBIDDEN for a room the user is not host or active participant of. Returns { canClear }:
- * a conversation admin/owner, or the room host.
+ * Who may use this canvas, and what they may do. Returns { canClear, canWrite }; throws NOT_FOUND for a conversation the user is not an
+ * active member of (existence hidden, same as the HTTP routes) and FORBIDDEN for a room the user is neither host nor active participant of.
+ *  - READ (join, state): conversation members; host and active participants of a room in ANY status.
+ *  - WRITE (stroke `end`, clear): conversation members; a room only while it is `lobby` or `running`. canWrite is false for a completed or
+ *    cancelled room. Pass { write: true } to make authorize throw CONFLICT "Room is closed" instead of returning canWrite: false
+ *    (the handler uses that on `end`, before persistStroke).
+ *  - canClear: conversation admin/owner, or the room host (and, for a room, only while canWrite).
  */
-export async function authorize(userId, ownerType, ownerId) {
+export async function authorize(userId, ownerType, ownerId, { write = false } = {}) {
   checkOwner(ownerType, ownerId);
   if (ownerType === 'conversation') {
     const conv = await loadConversationForMember(ownerId, userId);
-    return { canClear: !!isAdminRole(myMembership(conv, userId)) };
+    return { canClear: !!isAdminRole(myMembership(conv, userId)), canWrite: true };
   }
   const room = await FocusRoom.findById(ownerId).lean();
   if (!room) throw ApiError.notFound('Room not found.');
   const host = idStr(room.hostId) === idStr(userId);
   const active = (room.participants || []).some((p) => !p.leftAt && idStr(p.user) === idStr(userId));
   if (!host && !active) throw ApiError.forbidden('Only room participants can use the canvas.');
-  return { canClear: host };
+  const canWrite = WRITABLE_ROOM_STATUSES.includes(room.status);
+  if (write && !canWrite) throw ApiError.conflict('Room is closed');
+  return { canClear: host && canWrite, canWrite };
 }
 
 /** Get-or-create the one session of an owner. Two concurrent first uses both get the same document (E11000 on the unique key is retried once). */
@@ -81,7 +88,7 @@ function validationError(e) {
 }
 
 /**
- * Persist a finished stroke (`end` phase). `epochAtStart` is the epoch the stroke started in (defaults to the current epoch).
+ * Persist a finished stroke (`end` phase). `epochAtStart` is REQUIRED: the epoch the stroke started in (see currentEpoch); it throws without it.
  * Returns { status, stroke?, epoch, seq? }:
  *  - 'created'   the stroke is stored; broadcast nothing extra (CANVAS_UPDATED was relayed per frame)
  *  - 'duplicate' this strokeId is already stored (a retried `end`): ACK and ignore
@@ -90,8 +97,10 @@ function validationError(e) {
  * Authorization is the caller's (see authorize); authorId is stored as given.
  */
 export async function persistStroke(authorId, ownerType, ownerId, input, epochAtStart) {
+  // Required (CONTRACT_DECISIONS H3, schema 20 finding 1): falling back to the CURRENT epoch would silently void the clear-race protection.
+  if (!Number.isInteger(epochAtStart) || epochAtStart < 0) throw new TypeError('persistStroke requires epochAtStart (the epoch read by currentEpoch() when the stroke started).');
   const session = await getOrCreateSession(ownerType, ownerId);
-  const startEpoch = epochAtStart ?? session.epoch;
+  const startEpoch = epochAtStart;
 
   // Validate with the model's own rules before allocating, so a bad stroke never burns a slot. seq/epoch are placeholders here.
   const doc = new CanvasStroke({ sessionId: session._id, authorId, strokeId: input?.strokeId, epoch: 0, seq: 1, tool: input?.tool, color: input?.color, size: input?.size, points: input?.points });
@@ -132,10 +141,15 @@ export async function clear(ownerType, ownerId) {
   return { epoch: c.epoch };
 }
 
-/** Clear with the permission check (the one the WS handler needs): conversation admin/owner or room host. */
+/** Clear with the permission check (what the WS handler needs): conversation admin/owner or room host; CONFLICT "Room is closed" once the room is completed or cancelled. */
 export async function clearAs(userId, ownerType, ownerId) {
-  const { canClear } = await authorize(userId, ownerType, ownerId);
+  const { canClear, canWrite } = await authorize(userId, ownerType, ownerId);
+  if (ownerType === 'room' && !canWrite) {
+    // A non-host is told FORBIDDEN first (same answer as in an open room); the host learns the room is closed.
+    const room = await FocusRoom.findById(ownerId).lean();
+    if (idStr(room.hostId) !== idStr(userId)) throw ApiError.forbidden('Only the room host can clear the canvas.');
+    throw ApiError.conflict('Room is closed');
+  }
   if (!canClear) throw ApiError.forbidden(ownerType === 'room' ? 'Only the room host can clear the canvas.' : 'Only group admins can clear the canvas.');
   return clear(ownerType, ownerId);
 }
-

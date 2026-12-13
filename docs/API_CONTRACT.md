@@ -1,4 +1,4 @@
-# PULSE — API CONTRACT (REST) v1.0
+# PULSE — API CONTRACT (REST) v1.3
 Owner: Chat 03 (Backend). Consumers: Chat 02, Chat 06. Approved by Chat 00.
 Base URL: `${VITE_API_URL}/api/v1`. JSON only (except uploads).
 
@@ -8,7 +8,7 @@ Base URL: `${VITE_API_URL}/api/v1`. JSON only (except uploads).
 - **Error:** `{ "error": { "code": "STRING", "message": "text", "details": {} } }`.
 - **IDs:** strings. **Dates:** ISO 8601 UTC.
 - **Pagination (cursor):** `?before=<id>&limit=30` (max 50). Response `meta: { hasMore, nextCursor }`.
-- **Rate limits:** auth routes 10/min/IP, general 120/min/user, uploads 20/min/user. Exceeded → 429 `RATE_LIMITED` with `Retry-After`.
+- **Rate limits:** credential routes (register, login, password change) 10/min/IP (refresh, logout, ws-ticket and `me` use the general limit), general 120/min/user, uploads 20/min/user. Exceeded → 429 `RATE_LIMITED` with `Retry-After`.
 
 ## 2. Error Codes
 | HTTP | code | Meaning |
@@ -102,14 +102,14 @@ Friend changes also push WS events (`FRIEND_UPDATED`, see protocol).
 HTTP fallback `POST /conversations/:id/messages` is **not** in v1 (needs Chat 00 approval).
 
 ### 4.6 Uploads
-`POST /uploads` (multipart, field `file`, optional `conversationId`) → `Attachment` + `publicId` (server-only; not exposed). Limits: images (jpeg, png, webp, gif) ≤ 10 MB; files (pdf, txt, docx, xlsx, pptx, zip) ≤ 10 MB; type checked by magic bytes. The client sends the returned descriptor inside `CHAT_MESSAGE.payload.attachments`; the server re-verifies it belongs to the uploader.
+`POST /uploads` (multipart, field `file`; optional `conversationId` must come BEFORE `file`) → `Attachment` (`publicId` is stored server-side in an uploads registry and never returned). Limits: images (jpeg, png, webp, gif) ≤ 10 MB; files (pdf, txt, docx, xlsx, pptx, zip) ≤ 10 MB; type checked by magic bytes. The client sends the returned descriptor inside `CHAT_MESSAGE.payload.attachments`; the server ignores extra fields and verifies the `url` against the uploads registry (same uploader, not already used); see `CONTRACT_DECISIONS.md` A5.
 
 ### 4.7 Activity
 | Method & path | Notes |
 |---|---|
 | `GET /activity/me` | `Activity|null` |
-| `GET /activity/feed` | Visible activities of friends (+ `everyone` if enabled), `[ { user: User, activity, presence } ]` |
-| `PUT /activity/me` | HTTP equivalent for non-realtime clients: `{ type, label?, visibility?, expiresInMin? }`; also broadcasts |
+| `GET /activity/feed` | Visible activities of **friends** (v1 as built: an `everyone` activity is not shown beyond friends; wording of the setting is an open owner item, `CONTRACT_DECISIONS.md` E5), `[ { user: User, activity, presence } ]` |
+| `PUT /activity/me` | HTTP equivalent for non-realtime clients: `{ type, label?, visibility?, expiresInMin? }`; also broadcasts. `type` ∈ `studying coding gaming music working break available`; `label` ≤ 60; `expiresInMin` 1–1440 |
 | `DELETE /activity/me` | clear |
 
 The WebSocket events are the primary path in the UI; both go through `activity.service`.
@@ -131,10 +131,18 @@ Create/join/leave/start/message are WebSocket events (see protocol).
 | `GET /sparks/random?kind=question\|challenge` | `{ id, kind, text }` |
 
 ### 4.10 Health
-`GET /health` → `{ status: 'ok', uptime, db: 'up'|'down' }` (Public, no secrets). Returns 503 if DB is down.
+`GET /health` → raw `{ status: 'ok', uptime, db: 'up'|'down' }` (Public, no secrets; the only route that is NOT wrapped in `{ data }`). Returns 503 if DB is down.
+
+## 4.11 Cookie routes
+Only `POST /auth/refresh` and `POST /auth/logout` use the cookie (`HttpOnly; Secure; SameSite=Lax` by default; `Path=/api/v1/auth`). Both respond `Cache-Control: no-store`. Origin rule: `Origin` present must be in `CLIENT_ORIGINS` (`null` rejected); else `Referer` origin must be; else a request with `Sec-Fetch-Site` other than `same-origin`/`none` is rejected; a request with none of these headers (non-browser client) is allowed. Refresh uses a 10 s reuse leeway by rotating again from the head of the token chain (up to 3 hops); any other reuse revokes the family and returns 401 `TOKEN_REUSED`. See `CONTRACT_DECISIONS.md` B4, B5.
 
 ## 5. Security Notes
 - Every service method receives `actorId` from the token, never from the body.
 - Missing resource and forbidden resource both return `404` where existence is sensitive (conversations, rooms, polls).
 - CORS allowlist from `CLIENT_ORIGINS`, `credentials: true`.
-- Changes to this file go through Chat 00. Breaking changes require a version bump (`/api/v2`).
+- Changes to this file go through Chat 00 and are logged in `CONTRACT_DECISIONS.md`. Breaking changes require a version bump (`/api/v2`).
+
+## Changelog
+- **v1.1 (2026-11-19, Chat 00):** clarifications only, no breaking change. Upload field order and registry check; activity limits; Section 4.11 cookie routes (Origin check, reuse leeway). Details and CONFIRM owners in `CONTRACT_DECISIONS.md`.
+- **v1.2 (2026-11-26, Chat 00):** documents what Chat 03 built: rate-limit scope, `/health` raw shape, activity feed is friends-only, poll auto-close ≤ 7 days (`closesInMin` ≤ 10080), focus rooms are invite-only with ≤ 3 open hosted rooms and ≤ 20 invitations per room (provisional limits in `constants/limits.js`).
+- **v1.3 (2026-12-04, Chat 00):** Section 4.11 rewritten: Origin/Referer rule, `no-store`, `Lax` default, leeway by rotating again from the head (replaces the earlier "return the current token" wording).

@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { startTestApp, resetDb, registerUser, makeGroup, makeDm, befriend, oid, mongoose } from '../helpers/app.js';
 import * as canvas from '../../src/services/canvas.service.js';
 import * as focus from '../../src/services/focus.service.js';
-import { CanvasSession, CanvasStroke } from '../../src/models/index.js';
+import { CanvasSession, CanvasStroke, FocusRoom } from '../../src/models/index.js';
 
 let ctx;
 beforeAll(async () => { ctx = await startTestApp(); });
@@ -14,7 +14,8 @@ const pts = [0.1, 0.2, 0.3, 0.4];
 const stroke = (strokeId, over = {}) => ({ strokeId, tool: 'pen', color: '#112233', size: 4, points: pts, ...over });
 const sid = (n) => `stroke-${String(n).padStart(6, '0')}`;
 const owner = () => ({ type: 'conversation', id: oid() });
-const persist = (o, id, over, epoch) => canvas.persistStroke(oid(), o.type, o.id, stroke(id, over), epoch);
+// epochAtStart is required by the service; the helper plays the WS `start` frame and reads it when a test does not pin one.
+const persist = async (o, id, over, epoch) => canvas.persistStroke(oid(), o.type, o.id, stroke(id, over), epoch ?? await canvas.currentEpoch(o.type, o.id));
 
 describe('session get-or-create', () => {
   it('creates seq 0 / epoch 0 once; 20 concurrent first uses all get the SAME session (E11000 retried)', async () => {
@@ -178,13 +179,32 @@ describe('cap', () => {
   });
 });
 
+describe('persistStroke requires epochAtStart', () => {
+  it('throws without it (undefined, null, NaN, string, negative) and stores nothing; no fallback to the session epoch', async () => {
+    const o = owner();
+    for (const bad of [undefined, null, NaN, '0', -1, 1.5]) {
+      await expect(canvas.persistStroke(oid(), o.type, o.id, stroke(sid(1)), bad), String(bad)).rejects.toThrow(/epochAtStart/);
+    }
+    await expect(canvas.persistStroke(oid(), o.type, o.id, stroke(sid(1)))).rejects.toThrow(/epochAtStart/); // argument omitted entirely
+    expect(await CanvasStroke.countDocuments({})).toBe(0);
+    expect((await canvas.getState(o.type, o.id)).seq).toBe(0);
+    expect((await canvas.persistStroke(oid(), o.type, o.id, stroke(sid(1)), 0)).status).toBe('created'); // 0 is a valid epoch
+  });
+  it('a stale epochAtStart is never "fixed up" to the current one: the stroke is dropped', async () => {
+    const o = owner();
+    await canvas.clear(o.type, o.id); // epoch 1
+    expect((await canvas.persistStroke(oid(), o.type, o.id, stroke(sid(1)), 0)).status).toBe('dropped');
+    expect(await CanvasStroke.countDocuments({})).toBe(0);
+  });
+});
+
 describe('authorize (members / participants, and who can clear)', () => {
   it('conversation: active members may use it, non-members get 404, only group admin/owner can clear; DM members cannot', async () => {
     const [own, mem, mem2, out] = await Promise.all([1, 2, 3, 4].map(() => registerUser(ctx.http)));
     for (const u of [mem, mem2]) await befriend(ctx.http, own, u);
     const g = await makeGroup(ctx.http, own, [mem, mem2]);
-    expect(await canvas.authorize(own.user.id, 'conversation', g.id)).toEqual({ canClear: true });
-    expect(await canvas.authorize(mem.user.id, 'conversation', g.id)).toEqual({ canClear: false });
+    expect(await canvas.authorize(own.user.id, 'conversation', g.id)).toEqual({ canClear: true, canWrite: true });
+    expect(await canvas.authorize(mem.user.id, 'conversation', g.id)).toEqual({ canClear: false, canWrite: true });
     await expect(canvas.authorize(out.user.id, 'conversation', g.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(canvas.clearAs(mem.user.id, 'conversation', g.id)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await persist({ type: 'conversation', id: g.id }, sid(1));
@@ -207,12 +227,50 @@ describe('authorize (members / participants, and who can clear)', () => {
     const { room } = await focus.createRoom(host.user.id, { title: 'Study', durationSec: 1500, inviteUserIds: [guest.user.id, invitedOnly.user.id] });
     const rid = String(room._id ?? room.id);
     await focus.joinRoom(guest.user.id, rid);
-    expect(await canvas.authorize(host.user.id, 'room', rid)).toEqual({ canClear: true });
-    expect(await canvas.authorize(guest.user.id, 'room', rid)).toEqual({ canClear: false });
+    expect(await canvas.authorize(host.user.id, 'room', rid)).toEqual({ canClear: true, canWrite: true });
+    expect(await canvas.authorize(guest.user.id, 'room', rid)).toEqual({ canClear: false, canWrite: true });
     await expect(canvas.authorize(invitedOnly.user.id, 'room', rid)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(canvas.authorize(stranger.user.id, 'room', rid)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(canvas.authorize(host.user.id, 'room', String(oid()))).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(canvas.clearAs(guest.user.id, 'room', rid)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     expect((await canvas.clearAs(host.user.id, 'room', rid)).epoch).toBe(1);
+  });
+  for (const status of ['completed', 'cancelled']) {
+    it(`room ${status}: host and participants can still READ (authorize, getState); WRITES fail with CONFLICT "Room is closed"`, async () => {
+      const [host, guest, stranger] = await Promise.all([1, 2, 3].map(() => registerUser(ctx.http)));
+      await befriend(ctx.http, host, guest);
+      const { room } = await focus.createRoom(host.user.id, { title: 'Done', durationSec: 600, inviteUserIds: [guest.user.id] });
+      const rid = String(room._id ?? room.id);
+      await focus.joinRoom(guest.user.id, rid);
+      const o = { type: 'room', id: rid };
+      await persist(o, sid(1)); // drawn while the room was open
+      await FocusRoom.updateOne({ _id: rid }, { $set: { status, ...(status === 'completed' ? { endsAt: new Date() } : {}) } });
+      // reads: host and participant, any status
+      expect(await canvas.authorize(host.user.id, 'room', rid)).toEqual({ canClear: false, canWrite: false });
+      expect(await canvas.authorize(guest.user.id, 'room', rid)).toEqual({ canClear: false, canWrite: false });
+      expect((await canvas.getState('room', rid)).strokes.map((x) => x.strokeId)).toEqual([sid(1)]);
+      // strangers are still FORBIDDEN, closed or not
+      await expect(canvas.authorize(stranger.user.id, 'room', rid)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(canvas.authorize(stranger.user.id, 'room', rid, { write: true })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      // writes: the stroke-end check and clear
+      for (const u of [host, guest]) await expect(canvas.authorize(u.user.id, 'room', rid, { write: true })).rejects.toMatchObject({ code: 'CONFLICT', message: 'Room is closed' });
+      await expect(canvas.clearAs(host.user.id, 'room', rid)).rejects.toMatchObject({ code: 'CONFLICT', message: 'Room is closed' });
+      await expect(canvas.clearAs(guest.user.id, 'room', rid)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect((await canvas.getState('room', rid)).epoch).toBe(0); // the failed clears changed nothing
+      expect((await canvas.getState('room', rid)).strokes).toHaveLength(1);
+    });
+  }
+  it('room lobby and running: canWrite true; { write: true } passes; the host can clear in both', async () => {
+    const [host, guest] = await Promise.all([1, 2].map(() => registerUser(ctx.http)));
+    await befriend(ctx.http, host, guest);
+    const { room } = await focus.createRoom(host.user.id, { title: 'Open', durationSec: 600, inviteUserIds: [guest.user.id] });
+    const rid = String(room._id ?? room.id);
+    await focus.joinRoom(guest.user.id, rid);
+    for (const status of ['lobby', 'running']) {
+      await FocusRoom.updateOne({ _id: rid }, { $set: { status } });
+      expect(await canvas.authorize(guest.user.id, 'room', rid, { write: true })).toEqual({ canClear: false, canWrite: true });
+      expect(await canvas.authorize(host.user.id, 'room', rid, { write: true })).toEqual({ canClear: true, canWrite: true });
+      await expect(canvas.clearAs(host.user.id, 'room', rid)).resolves.toMatchObject({ epoch: expect.any(Number) });
+    }
   });
 });

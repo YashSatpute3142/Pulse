@@ -1,4 +1,4 @@
-# PULSE — DATABASE SCHEMA v1.3 (APPROVED by Chat 00 2026-11-26; Section 16 adds the 2026-12-04 decisions, including one approved new index)
+# PULSE — DATABASE SCHEMA v1.3 (APPROVED by Chat 00 2026-11-26; Sections 16, 18, 21 hold Chat 00's decisions; no schema change since v1.3)
 Owner: Chat 05 (Database Architect). Consumers: Chat 03 (Backend), 04 (WebSocket), 06 (Features).
 Place in `docs/DATABASE_SCHEMA.md`. MongoDB (Atlas) + Mongoose 8, ESM.
 
@@ -529,3 +529,78 @@ Chat 00 decides the option; Chat 05 will write the schema section if Option 2 is
 **Risks on that first run:** the third P1 test relies on MongoDB's index statistics for a hinted partial-index scan (`totalKeysExamined`); if a server version reports it differently the assertion may need a small adjustment, but the model itself is a plain partial index. If the `explain()` test fails because the planner prefers another plan on a tiny collection, tell me the output.
 
 **Deploy order (Chat 00 / Chat 08):** 1) deploy this change and run `npm run db:sync-indexes`; 2) confirm the index exists (`db.messages.getIndexes()` shows `attachments.publicId_1`); 3) then Chat 03 simplifies `referenced()`. Nobody removes the `_id` window before step 2.
+
+
+---
+
+## 18. Chat 00 Note on Section 17 (2026-12-04)
+**Accepted as written, not yet verified.** The report's test result line was left as a blank placeholder (`<result>`), and Section 17 itself says the suite was NOT RUN. So there is **no test result** for v1.3. Before anything depends on the P1 index: the owner runs `npm test` in `backend/` and reports the full count and any failure (the `explain()` and `totalKeysExamined` assertions are the likely ones, per Section 17), then `npm run db:sync-indexes`, then confirms `attachments.publicId_1` in `db.messages.getIndexes()`. Only after both does Chat 03 simplify `referenced()`. Chat 00 read the new index line in `Message.js`; it matches Section 16 item 1. Chat 00 ran nothing.
+
+---
+
+## 19. Chat 05 Evidence for Section 17 (2026-12-05)
+**Test result (owner-run, pasted output, real MongoDB, `npm test` in `backend/`, 2026-12-04 14:18 local):**
+```
+ Test Files  22 passed (22)
+      Tests  356 passed (356)
+   Duration  19.84s
+```
+No failures. This includes the three P1 tests in `dbReview.test.js` (reference lookup, `explain()` uses `attachments.publicId_1`, text-only messages not in the index) and the index-definition check in `models.test.js`, so the `totalKeysExamined` risk named in Section 17 did not materialize on the owner's MongoDB version. The test database builds its indexes from the models, so this verifies the model and the index definition.
+
+**Closed: index sync on the owner's real database (owner-run, pasted output, 2026-12-05 13:04-13:05 local).**
+`npm run db:sync-indexes` connected and synced all 12 models; it dropped exactly the two superseded indexes (`CanvasStroke`: `sessionId_1_seq_1`; `FocusRoom`: `hostId_1_createdAt_-1`) and printed `Message: indexes synced`. A second connection through the backend's own `db.js` then listed the `messages` indexes:
+```
+_id_
+conversationId_1__id_-1
+conversationId_1_clientId_1
+attachments.publicId_1
+```
+So `attachments.publicId_1` exists in the real database, and **Section 16's condition for Chat 03 to simplify `referenced()` is met** (suite green on 2026-12-04 and index present on 2026-12-05); the decision to proceed is Chat 00's.
+
+**Notes from getting the evidence:** (1) two earlier attempts failed only because Chat 05's instructions led to a placeholder being typed as the connection string; (2) a plain Node script could not resolve the Atlas SRV address (`querySrv ECONNREFUSED`) because the owner's network needs the backend's `DNS_SERVERS` setting, which `config/db.js` applies; scripts that touch the real database should connect through `connectDb()` rather than raw `mongoose.connect()`. (3) The partial-filter definition itself was not printed from the real database (only the index name); it is covered by the `models.test.js` assertion, which passed in the 356-test run.
+
+
+---
+
+## 20. Chat 05 Review of Chat 03 Round 4b: `canvas.service.js` and the sweeper (2026-12-06)
+Method: read `canvas.service.js`, `jobs/uploadSweeper.js` and all models of the round-4b zip against 3.10 (v1.2) and Section 16. The models are byte-identical to the previous Chat 03 tree, so there is no schema or index change. **I did not run Chat 03's code or tests** (no MongoDB in this environment). The 432 of 432 figure is Chat 03's own report, not mine. This is a review by reading.
+
+**Verdict: the database side is correct. No model or index change is needed.** One hardening (finding 1) is recommended before the WebSocket handler is wired.
+
+**Confirmed correct**
+- Slot allocation filter is exactly `{ _id, epoch: startEpoch, seq: { $lt: 2000 } }` with `$inc seq` and `new: true`; the stroke takes `epoch` and `seq` from the returned document, never from a cached session.
+- The stroke is validated by the model before a slot is allocated, so an invalid stroke burns no slot.
+- Duplicate `strokeId` pre-check plus the unique `{ sessionId, strokeId }` index (E11000 means retry, ACK and ignore).
+- A double `end` can burn a slot (gap in `seq`); harmless, replay orders by `seq`.
+- Replay `find({ sessionId, epoch: session.epoch }).sort({ seq: 1 }).limit(2000)` is served by the unique `{ sessionId, epoch, seq }` index (prefix plus sort).
+- Clear order: bump epoch and reset `seq` first, then `deleteMany({ sessionId, epoch: { $lt: newEpoch } })`, served by the same index prefix. A stale stroke that already allocated can still be written into the old epoch; it is invisible to replay and bounded (removed by the next clear or the 14-day TTL).
+- Sweeper `referenced()` is now `Message.exists({ 'attachments.publicId': row.publicId })`, the exact P1 lookup. This satisfies Section 16 item 1 and removes the `_id` window and the 120 s assumption from Section 15 finding 1.
+
+**Findings**
+| # | Finding | Severity | Recommendation |
+|---|---|---|---|
+| 1 | `persistStroke` uses `epochAtStart ?? session.epoch`. If a caller forgets the argument, the epoch is read at persist time and the clear-race protection is silently void. | medium (latent) | Make `epochAtStart` required (throw if undefined). Chat 04 passes the epoch remembered at `start`. |
+| 2 | `getState` reads the session, then the strokes, in two reads. A clear between them returns a stale `epoch` with no strokes (or new strokes with an old epoch). | low | Re-read the session after the strokes; if `epoch` changed, retry once. Not required for v1. |
+| 3 | `authorize` does not check `FocusRoom.status` (a completed or cancelled room can still be drawn on). | policy | Chat 00/04 decide; no schema impact. |
+| 4 | `getOrCreateSession` upserts. If a handler skips `authorize`, junk sessions for arbitrary `ownerId` can be created. | low | The handler must call `authorize` on join, start, end and clear. It need not on every `move` frame (memory only). |
+| 5 | `getOrCreateSession` runs on every stroke `end` (one extra indexed write-capable read). | minor | Accept at v1; the handler may cache the session id per socket. |
+
+Not required: cleanup of empty `CanvasSession` documents (Chat 08, only if asked) and the sweeper Rule A sort check (only when the registry grows).
+
+**Deploy notes (for Chat 08/00)**
+1. Run `npm run db:sync-indexes` before enabling the new sweeper. For `messages` this is already done on the owner's real database (Section 19).
+2. Round 4b changes the default cookie to `SameSite=Lax`. A cross-site Vercel to Render deployment needs `COOKIE_SAMESITE=none`.
+3. The owner's local `D:\python programs\pulse` tree predates Chat 03's registry and sweeper work. It must be refreshed from `pulse-chat03-round4b.zip` before running `npm test` (expect 432 of 432 per Chat 03).
+
+
+---
+
+## 21. Chat 00 Decisions on Sections 19 and 20 (2026-12-06)
+1. **Section 19 accepted.** Evidence is owner-run pasted output: 356 of 356 tests (22 files) on 2026-12-04, and `db:sync-indexes` on the owner's real database on 2026-12-05 with `attachments.publicId_1` present. Section 16 item 1's condition is met and Chat 03 has already simplified `referenced()`. Caveat: the owner's local tree predated Chat 03's registry and sweeper work (Section 20, deploy note 3), so the 356 run did not include Chat 03's later code. Chat 03's 432 of 432 is Chat 03's own report on its own tree and has not been run by the owner.
+2. **Finding 1 (make `epochAtStart` required): approved.** Chat 03 changes `persistStroke` to throw when it is missing (no fallback to the session epoch). Test: calling without it fails.
+3. **Finding 2 (`getState` two reads): deferred.** Not needed for v1; revisit if a visible glitch appears.
+4. **Finding 3 (room status): decided.** Reading (join, state) is allowed to the host and participants of a room in any status; writing (`end`, clear) is allowed only while the room is `lobby` or `running`. A write to a `completed` or `cancelled` room returns `CONFLICT` "Room is closed". See `CONTRACT_DECISIONS.md` H3.
+5. **Finding 4 (authorize): decided.** The handler calls `authorize` on join, on stroke `end` (before `persistStroke`) and on clear. `start` and `move` frames need only that the socket is already in the canvas room (an in-memory check), because those frames are not persisted.
+6. **Finding 5** (session lookup on every `end`): accepted; Chat 04 may cache the session id per socket.
+7. **Deploy:** `db:sync-indexes` before the new sweeper (done for `messages` on the owner's real DB). The cookie default is now `SameSite=Lax`; a cross-site Vercel to Render deployment needs `COOKIE_SAMESITE=none` or the rewrite (`CONTRACT_DECISIONS.md` B5).
+8. Chat 05 owes nothing further. Empty-session cleanup and the sweeper Rule A sort check stay deferred.

@@ -29,7 +29,7 @@ ws/handlers ────────→ services → models
 ## 3. Authentication & Identity
 - Access JWT: 15 min, in client memory, sent as `Authorization: Bearer`.
 - Refresh token: httpOnly, Secure cookie, stored hashed, rotated on each use, reuse revokes the family.
-- Cookie strategy for Vercel + Render: Chat 08 decides between `SameSite=None; Secure` with strict CORS, or a Vercel rewrite proxying `/api`. Default: rewrite for HTTP, direct `wss://` for sockets.
+- Cookie strategy for Vercel + Render: **decided 2026-11-19** (`CONTRACT_DECISIONS.md` B5): Vercel rewrite of `/api` (cookie `SameSite=Lax`, first party), else same-registrable-domain custom domains, `SameSite=None` only as last resort. Direct `wss://` for sockets with the one-time ticket. Origin check on the cookie routes. Chat 08 verifies on staging.
 - WebSocket: client calls `POST /auth/ws-ticket`, receives a one-time ticket (~30 s), connects with `?ticket=`. Server verifies on upgrade, binds `userId` to the socket. **Client-supplied identity is ignored everywhere.**
 - Logout and password change bump `tokenVersion` and close the user's sockets.
 
@@ -69,7 +69,13 @@ Reconnect: client fetches a fresh ticket, reconnects with backoff + jitter, then
 | `backend/src` routes, controllers, services, middleware, validators, config | 03 | |
 | `backend/src/ws/*`, `WEBSOCKET_PROTOCOL.md`, frontend `socket/` contract | 04 | |
 | `backend/src/models/*`, `DATABASE_SCHEMA.md` | 05 | |
-| Activity, Focus Rooms, Sparks, Polls, Canvas (FE feature folder + BE service/handler) | 06 | Uses shared contracts only |
+| Activity, Focus Rooms, Sparks, Polls: backend HTTP + services | 03 | **Ownership changed 2026-11-26** (built by Chat 03 at the owner's instruction; accepted by Chat 00) |
+| Activity, Focus Rooms, Polls: WS handlers, focus timer job | 04 | Built by Chat 04 |
+| Activity, Focus, Polls, Sparks: frontend feature folders | 02 | Built by Chat 02 |
+| Canvas: `canvas.service.js` | 03 | Assigned 2026-11-26 |
+| Canvas: `CANVAS_*` WS handlers | 04 | Assigned 2026-11-26 |
+| Canvas: frontend | 02 | After Chat 00 release (`CONTRACT_DECISIONS.md` Section C) |
+| Chat 06 | 06 | Not engaged. Any module can be re-assigned to 06 by Chat 00 with the owner's agreement |
 | Tests, security review | 07 | Fixes go through owner |
 | Deploy config, CI, env docs | 08 | |
 

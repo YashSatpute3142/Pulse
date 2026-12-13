@@ -71,12 +71,14 @@ Chat 00 cannot message other chats: the owner relays them. "Brief" = text the ow
 | ID | Dependency | Blocks | Owner | Next action | Status |
 |---|---|---|---|---|---|
 | X1 | Backend and WS built to the contracts | All integration tests | 03, 04, 05 | Each chat confirms the CONFIRM items in `CONTRACT_DECISIONS.md` in its next report | Backend and WS built through Phase 5 (reports 2026-11-20 to 11-26); CONFIRM items not yet answered |
-| X2 | Upload registry wired in `POST /uploads` and `CHAT_MESSAGE` (dedupe before claim) | Attachments end to end | 03 | Wire and test, per `DATABASE_SCHEMA.md` 3.11 and 13 | Model done (05); wiring open |
+| X2 | Upload registry wired in `POST /uploads` and `CHAT_MESSAGE` (dedupe before claim) | Attachments end to end | 03 | Wire and test, per `DATABASE_SCHEMA.md` 3.11 and 13 | **Done** (Chat 03 report 2026-12-01; not run by Chat 00) |
 | X3 | Refresh reuse leeway 10 s and Origin check on cookie routes | Multi-tab login safety | 03 | Implement; Chat 07 tests race and replay | Open |
 | X4 | Cookie/hosting strategy on staging (rewrite, `wss`, upload size) | Deploy | 08 | `vercel.json` rewrite, env, staging test in Chrome and Safari | Open |
 | X5 | Canvas wire spec (`CONTRACT_DECISIONS.md` C) | Canvas UI, handlers, service | 04 confirms; 00 releases | Merge as Section 12a | Decided 2026-11-26, awaiting Chat 04 |
 | X12 | Schema v1.2: stroke epoch, index, hook | `canvas.service.js` | 05 | Done and approved 2026-11-26; follow-up: Upload TTL constant to 48 h | Done (one follow-up) |
-| X13 | `canvas.service.js` (03), `CANVAS_*` handlers (04), Canvas UI (02) | Canvas feature | 03, 04, 02 | Start after gates in Section C | Waiting on X5, X12 |
+| X13a | `canvas.service.js` | Canvas feature | 03 | Built; follow-ups H3 (`epochAtStart` required, `canWrite`) | **Built** (Chat 03-reported tests) |
+| X13b | `CANVAS_*` handlers (04) | Canvas feature | 04 | Build per Section C and H4 | **Released 2026-12-06** |
+| X13c | Canvas UI (02) | Canvas feature | 02 | After Chat 04 replies on Section C; then Chat 00 releases | Held |
 | X14 | Review of protocol Section 14 (items 4, 14 to 27) | Protocol sign-off | 00 | Owner sends Chat 04's `WEBSOCKET_PROTOCOL.md` | Waiting on file |
 | X15 | Owner decision E5 (activity `everyone` wording) and Q8 (room access) | Copy fix, policy | Owner | Decide | Open |
 | X6 | Design review of Focus, Activity, poll screens, tablet and laptop layouts (and Settings layout deviation) | Design sign-off of built UI | 01 | Review screenshots at 390 / 820 / 1280 / 1440, both themes | Open (needs built app running) |
@@ -96,5 +98,12 @@ Two browsers (or one normal and one private window), users A and B who are frien
 6. Poll: create, vote from both, 20 parallel votes count once, close; anonymous shows no voters.
 7. Refresh-token race inside and outside the 10 s window.
 Deliverable: Chat 07 report with each step pass/fail and screenshots; failures routed to the owning chat. Canvas is excluded until X5 is resolved.
-| X16 | Upload orphan sweeper (`jobs/uploadSweeper.js`), TTL backstop 48 h | Production readiness (storage leaks) | 03 (08 schedules) | Build per `DATABASE_SCHEMA.md` 13.4 | Open |
+| X16 | Upload orphan sweeper (`jobs/uploadSweeper.js`), TTL backstop 48 h | Production readiness (storage leaks) | 03 | Built hourly in `server.js` | **Done** (real Cloudinary destroy untested, see X21) |
 | X17 | Flaky Chat 04 test (restart re-arm) | Reliable CI | 04 | Fix; 10 repeated runs plus full suite | Open |
+| X18 | B4 refresh leeway (rotate again from head, 3 hops) | Multi-tab login safety | 03 build, 07 test | Per `CONTRACT_DECISIONS.md` B4 | **Built** (Chat 03 report 2026-12-05); owner has not run; browser untested |
+| X19 | B5 gaps: Referer fallback and `Origin: null`, `no-store`, default `SameSite=Lax` | Cookie safety | 03 | Three small changes with tests | **Built** (Chat 03 report 2026-12-05) |
+| X20 | P1 index on `messages.attachments.publicId`, then simplify `referenced()` | Sweeper cost at scale | 05 then 03 | Apply, `db:sync-indexes`, then change the query (in that order) | **Done**: owner-run 356/356, index on the real DB, Chat 03 simplified `referenced()` |
+| X21 | Cloudinary `destroy()` against the real API; attachment from the real browser UI | Uploads verified | 08 / owner, 07 | Staging with real credentials; part of X9 | Open |
+| X22 | Canvas service follow-ups: `epochAtStart` required; `canWrite` and room status | Canvas handlers | 03 | Per `CONTRACT_DECISIONS.md` H3 | Open |
+| X23 | One git repository; each chat's delivery committed in order; current `docs/` given to every chat | Avoid lost or stale work | Owner | `CONTRACT_DECISIONS.md` H5 | Open |
+| X24 | Owner runs the current backend tree (Chat 03's latest zip) and reports the count | Verification | Owner | `npm test`; expect 432 of 432 per Chat 03 | Open |

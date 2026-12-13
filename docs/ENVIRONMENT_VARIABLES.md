@@ -13,10 +13,10 @@ Owner: Chat 08 (DevOps), contributions from 03. Version 1.0.
 | `JWT_REFRESH_SECRET` | yes | 64+ random chars, **different** from access | Signs/hashes refresh tokens, secret |
 | `ACCESS_TOKEN_TTL` | no | `15m` | |
 | `REFRESH_TOKEN_TTL` | no | `7d` | |
-| `REFRESH_REUSE_LEEWAY_SEC` | no | `10` | Reuse leeway for rotated refresh tokens (CONTRACT_DECISIONS B4). `0` = off (any reuse revokes the family). Max 60. |
 | `WS_TICKET_TTL_SEC` | no | `30` | |
 | `CLIENT_ORIGINS` | yes | `http://localhost:5173,https://pulse.vercel.app` | Comma-separated CORS and WS origin allowlist (no wildcards in production) |
-| `COOKIE_SAMESITE` | no | `lax` (all environments) | CONTRACT_DECISIONS B5: keep `lax` behind a Vercel rewrite or on one registrable domain. `none` only as a last resort for a true cross-site deployment (forces `Secure`; unreliable on Safari) |
+| `COOKIE_SAMESITE` | no | `lax` (**default in every environment**; cross-site Vercel to Render then needs `none` set explicitly, including production with the rewrite or same-site domains); `none` only as an explicit last resort | See `CONTRACT_DECISIONS.md` B5, G3 |
+| `REFRESH_REUSE_LEEWAY_SEC` | no | `10` | Benign-race window for the immediately previous refresh token (`CONTRACT_DECISIONS.md` B4). Decided 2026-12-04 (rotate again from the head, 3 hops); Chat 03 to implement |
 | `COOKIE_DOMAIN` | no | empty | Only if sharing a parent domain |
 | `TRUST_PROXY` | no | `1` on Render | Express `trust proxy` for correct IPs and secure cookies |
 | `CLOUDINARY_CLOUD_NAME` | yes | | |
@@ -33,8 +33,8 @@ Generate secrets with: `node -e "console.log(require('crypto').randomBytes(48).t
 ## Frontend (`frontend/.env`, set in Vercel)
 | Variable | Required | Example | Description |
 |---|---|---|---|
-| `VITE_API_URL` | yes | `http://localhost:8080` / `https://pulse-api.onrender.com` | Backend origin (or empty if using a Vercel rewrite for `/api`) |
-| `VITE_WS_URL` | yes | `ws://localhost:8080/ws` / `wss://pulse-api.onrender.com/ws` | WebSocket endpoint; must be `wss://` in production |
+| `VITE_API_URL` | yes | `http://localhost:8080` / empty | Backend origin. **Empty is supported and preferred in production** (Vercel rewrite of `/api/*`, same-origin cookie) |
+| `VITE_WS_URL` | yes | `ws://localhost:8080/ws` / `wss://pulse-api.onrender.com/ws` | WebSocket endpoint. **Must be an explicit `wss://` URL in production** (a rewrite cannot carry the socket); empty only for the dev proxy |
 
 ## `.env.example` files
 **backend/.env.example**
@@ -46,7 +46,6 @@ JWT_ACCESS_SECRET=change-me-access
 JWT_REFRESH_SECRET=change-me-refresh
 ACCESS_TOKEN_TTL=15m
 REFRESH_TOKEN_TTL=7d
-REFRESH_REUSE_LEEWAY_SEC=10
 WS_TICKET_TTL_SEC=30
 CLIENT_ORIGINS=http://localhost:5173
 COOKIE_SAMESITE=lax

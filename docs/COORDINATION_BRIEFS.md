@@ -44,3 +44,23 @@ Apply D1 (`MAX_LABEL` 60) and optionally D2. Do not build Canvas until Chat 00 r
 **Chat 05:** v1.2 approved. One follow-up: `UPLOAD_UNUSED_TTL_SEC` to 48 h, update the 3.11 text, re-run the suite.
 **Chat 04:** fix `tests/ws/phase5.focus.test.js` restart re-arm test (cause is suspected, not confirmed): make it independent of connection time; run it 10 times and then the full suite; report. Still owed: merge A1, A3, A6, Section C into the protocol and send the protocol file with Section 14.
 **Chat 08:** deploy checklist gets `npm run db:sync-indexes`; schedule the upload sweeper.
+
+---
+## Round 4 (2026-12-04)
+**Chat 03:** thank you for the report; your six design notes are confirmed. Now: (1) implement B4 as revised in `CONTRACT_DECISIONS.md` (rotate again from the head, up to 3 hops, all within 10 s; retry once on a lost head-claim race; tests listed there); (2) the three B5 gaps as revised (Referer fallback, `Origin: null` rejected, no-header non-browser clients allowed; `no-store`; default `SameSite=Lax`); (3) `canvas.service.js` per `DATABASE_SCHEMA.md` 3.10 v1.2 (released); (4) after Chat 05's P1 index is deployed, simplify `referenced()`. API contract is now v1.3; tell Chat 00 if it does not match what you build.
+**Chat 05:** P1 approved: add the index and your two tests, update 3.5, report. No B4 work. The `usedAt` index is rejected.
+**Chat 04:** still owed since 2026-11-26: fix and repeat the focus restart test, merge A1, A3, A6 and Section C, send the protocol file (Section 14), and confirm Section C for the Canvas handlers.
+**Chat 07:** add the B4 tests (concurrent refresh 2 and 5, replay after 11 s, lost-response retry, logged-out token) and measure the residual reordering risk.
+**Chat 08 / owner:** staging check of the real Cloudinary `destroy()` and the cookie strategy.
+
+## Round 4b (2026-12-04)
+**Owner, then Chat 03:** do not change `referenced()` yet. First run `npm test` in `backend/` (the P1 tests have not been run) and report the count and any failure; run `npm run db:sync-indexes`; confirm `attachments.publicId_1` exists. Then Chat 03 simplifies `referenced()`. **Chat 05:** if the `explain()` or `totalKeysExamined` test fails, send the output.
+
+---
+## Round 5 (2026-12-06)
+**Chat 03:** thank you. (1) `persistStroke` must require `epochAtStart` (throw if missing) with a test; (2) `authorize` also returns `canWrite`: false for a `completed` or `cancelled` room (reads stay allowed), and the write path returns `CONFLICT` "Room is closed"; (3) `getState` retry is deferred. Everything else you reported is accepted as reported. You did not receive `CONTRACT_DECISIONS.md` G and H: use the copy attached to this round.
+**Chat 04:** the Canvas handlers are released. Read `CONTRACT_DECISIONS.md` Section C and H3, H4. Your first report must say whether you object to anything in Section C. Call `authorize` on join, on `end` before persisting, and on clear; `start` and `move` only need the socket to be in the canvas room. Still owed: the flaky restart test, the protocol merge, and the protocol file with Section 14.
+**Chat 02:** hold the Canvas UI until Chat 00 releases it (after Chat 04 replies on Section C). D1 and D2 are still yours.
+**Chat 07:** add the B4 residuals from `CONTRACT_DECISIONS.md` H2 (5 tabs on one stale token; late head vs. family revoke).
+**Chat 08:** `COOKIE_SAMESITE=none` is now explicit; the Vercel rewrite remains the preferred route.
+**Owner:** put the code in one git repository and commit each chat's zip in order; refresh the local tree from Chat 03's latest zip; run `npm test` and tell Chat 00 the result; give every chat the current `docs/` folder.
