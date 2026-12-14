@@ -4,7 +4,7 @@ import * as polls from '../../services/poll.service.js';
 
 /**
  * Polls (protocol Section 5/6). Voters are never sent: POLL_UPDATED carries counts only, so anonymous polls cannot leak.
- * The voter's own ACK carries `myVote`; the voter's other tabs get counts only (the protocol has no per-user event for it).
+ * The voter's own ACK carries `myVote`; the voter's other tabs get a POLL_UPDATED copy with `myVote` (CONTRACT_DECISIONS A6).
  */
 export const pollHandlers = [
   {
@@ -20,7 +20,12 @@ export const pollHandlers = [
       const r = await polls.vote(ctx.userId, pollId, optionIds);
       return {
         data: { pollId: r.pollId, counts: r.counts, myVote: r.myVote, closedAt: r.closedAt },
-        after: () => ctx.broadcast.toUsers(r.memberIds, S2C.POLL_UPDATED, { pollId: r.pollId, counts: r.counts, closedAt: r.closedAt }, { except: ctx.socket }),
+        after: () => {
+          const update = { pollId: r.pollId, counts: r.counts, closedAt: r.closedAt };
+          ctx.broadcast.toUsers(r.memberIds.filter((id) => id !== ctx.userId), S2C.POLL_UPDATED, update);
+          // CONTRACT_DECISIONS A6: the voter's OTHER sockets get a copy with `myVote` so their tabs stay in sync (never a voter list).
+          ctx.broadcast.toUsers([ctx.userId], S2C.POLL_UPDATED, { ...update, myVote: r.myVote }, { except: ctx.socket });
+        },
       };
     },
   },

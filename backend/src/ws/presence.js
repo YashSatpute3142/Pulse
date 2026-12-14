@@ -103,8 +103,9 @@ export function createPresenceManager({ connections, rooms, broadcast, logger, g
       const ids = new Set(await friendIds(userId));
       for (const id of coMemberIds(userId, convKeysOf(userId))) ids.add(id);
       ids.delete(userId);
-      const out = {};
-      for (const [id, status] of await presenceService.getPresence([...ids])) if (status !== 'offline') out[id] = { status };
+      // CONTRACT_DECISIONS A1: an array `[{ userId, status }]`. Offline (and hidden) users are omitted; the client treats absent as offline.
+      const out = [];
+      for (const [id, status] of await presenceService.getPresence([...ids])) if (status !== 'offline') out.push({ userId: id, status });
       return out;
     },
     stats: () => ({ published: published.size, visible: visible.size, tracked: state.size }),

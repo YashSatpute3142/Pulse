@@ -15,12 +15,13 @@ import { presenceHandlers } from './handlers/presence.handlers.js';
 import { activityHandlers } from './handlers/activity.handlers.js';
 import { focusHandlers } from './handlers/focus.handlers.js';
 import { pollHandlers } from './handlers/poll.handlers.js';
+import { canvasHandlers } from './handlers/canvas.handlers.js';
 import { createFocusTimer } from '../jobs/focusTimer.js';
 import { createPresenceManager } from './presence.js';
 import { createTypingManager } from './typing.js';
 
-// Phase 3: session + messaging. Phase 4: presence + typing. Phase 5: activity, focus rooms (+ timer job), polls. Later: canvas (6, see ws/handlers/README.md).
-const ALL_HANDLERS = [...sessionHandlers, ...messageHandlers, ...presenceHandlers, ...activityHandlers, ...focusHandlers, ...pollHandlers];
+// Phase 3: session + messaging. Phase 4: presence + typing. Phase 5: activity, focus rooms (+ timer job), polls. Phase 6: canvas.
+const ALL_HANDLERS = [...sessionHandlers, ...messageHandlers, ...presenceHandlers, ...activityHandlers, ...focusHandlers, ...pollHandlers, ...canvasHandlers];
 
 /**
  * createWsServer(httpServer): native `ws` attached to the same http.Server (ARCHITECTURE 1). Returns { close(), stats(), ... }.
@@ -65,7 +66,7 @@ export function createWsServer(httpServer, { logger = defaultLogger, heartbeatMs
         await syncConversationRooms(ctx);
         for (const fn of onConnect) await fn(ctx);
         if (socket.readyState === 1) presence.onConnect(socket); // fire and forget: announcing online must not delay READY
-        broadcast.toSocket(socket, S2C.READY, { userId, serverNow: Date.now(), heartbeatSec: Math.round((heartbeatMs ?? WS_LIMITS.HEARTBEAT_MS) / 1000) });
+        broadcast.toSocket(socket, S2C.READY, { userId, serverNow: new Date().toISOString(), heartbeatSec: Math.round((heartbeatMs ?? WS_LIMITS.HEARTBEAT_MS) / 1000) });
       } catch (err) {
         logger.error({ err, userId }, 'ws connect setup failed');
         socket.close(WS_CLOSE.INTERNAL, 'setup failed');

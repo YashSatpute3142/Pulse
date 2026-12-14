@@ -4,6 +4,7 @@ import * as conversationService from '../services/conversation.service.js';
 import { activityAudience } from '../services/activity.service.js';
 import { me } from '../services/auth.service.js';
 import { roomKey } from './roomManager.js';
+import { leaveCanvas } from './handlers/canvas.handlers.js';
 
 /**
  * Service events (utils/events.js) -> sockets. Services never import ws code; this module is the only subscriber.
@@ -44,6 +45,7 @@ export function bindServiceEvents({ connections, rooms, broadcast, logger }) {
   on(EVENTS.CONVERSATION_REMOVED, ({ conversationId, userId }) => {
     const sockets = connections.socketsOf(userId);
     for (const s of sockets) { broadcast.toSocket(s, S2C.CONVERSATION_REMOVED, { conversationId }); rooms.leave(roomKey.conv(conversationId), s); }
+    leaveCanvas({ connections, rooms }, userId, 'conversation', conversationId); // Section C item 11
   });
 
   // Read receipts: everyone in the conversation sees them unless the reader turned showReadReceipts off; then only the reader's own tabs.

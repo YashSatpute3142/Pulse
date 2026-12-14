@@ -3,7 +3,7 @@ import { registerUser, befriend, makeDm, bearer } from '../helpers/app.js';
 import { startWsApp, connect } from './wsHelpers.js';
 import { Poll } from '../../src/models/Poll.js';
 
-let ctx; let alice; let bob; let carol; let dm; let a1; let a2; let b1; let c1;
+let ctx; let alice; let bob; let carol; let dm; let a1; let a2; let b1; let b2; let c1;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const create = (c, over = {}) => c.request('POLL_CREATE', { conversationId: dm.id, question: 'Pizza or pasta?', options: ['Pizza', 'Pasta', 'Salad'], ...over });
 
@@ -11,7 +11,7 @@ beforeAll(async () => {
   ctx = await startWsApp();
   alice = await registerUser(ctx.http); bob = await registerUser(ctx.http); carol = await registerUser(ctx.http);
   await befriend(ctx.http, alice, bob); dm = await makeDm(ctx.http, alice, bob);
-  a1 = await connect(ctx, alice); a2 = await connect(ctx, alice); b1 = await connect(ctx, bob); c1 = await connect(ctx, carol);
+  a1 = await connect(ctx, alice); a2 = await connect(ctx, alice); b1 = await connect(ctx, bob); b2 = await connect(ctx, bob); c1 = await connect(ctx, carol);
 });
 afterAll(async () => { await ctx.stop(); });
 
@@ -47,13 +47,14 @@ describe('POLL_VOTE / POLL_CLOSE', () => {
   let poll;
   beforeAll(async () => { poll = (await create(a1, { multiple: true })).payload.data.poll; });
 
-  it('ACKs counts + myVote; other members get counts only (never who voted)', async () => {
-    const pa = a1.nextOf('POLL_UPDATED');
+  it('ACKs counts + myVote; other members get counts only (never who voted); the voter\'s other tab gets myVote (A6)', async () => {
+    const pa = a1.nextOf('POLL_UPDATED'); const pb2 = b2.nextOf('POLL_UPDATED');
     const r = await b1.request('POLL_VOTE', { pollId: poll.id, optionIds: [poll.options[0].id, poll.options[2].id] });
     expect(r.payload.data).toEqual({ pollId: poll.id, counts: { o1: 1, o2: 0, o3: 1 }, myVote: ['o1', 'o3'], closedAt: null });
     const upd = await pa;
     expect(upd.payload).toEqual({ pollId: poll.id, counts: { o1: 1, o2: 0, o3: 1 }, closedAt: null });
     expect(JSON.stringify(upd.payload)).not.toContain(bob.user.id);
+    expect((await pb2).payload).toEqual({ pollId: poll.id, counts: { o1: 1, o2: 0, o3: 1 }, closedAt: null, myVote: ['o1', 'o3'] });
     await pause(150);
     expect(b1.ofType('POLL_UPDATED')).toHaveLength(0); // the voter's own socket only gets the ACK
     expect(c1.ofType('POLL_UPDATED')).toHaveLength(0);

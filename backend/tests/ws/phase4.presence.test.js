@@ -153,7 +153,7 @@ describe('showPresence=false and the REGISTER snapshot', () => {
     expect((await getPresence([a.user.id])).get(a.user.id)).toBe('offline');
     await ac.request('USER_STATUS', { status: 'away' }); await pause(150);
     expect(updates(bc, a.user.id)).toHaveLength(0);
-    expect((await bc.request('REGISTER', {})).payload.data.presence).toEqual({});
+    expect((await bc.request('REGISTER', {})).payload.data.presence).toEqual([]);
     ac.ws.close(); await pause(GRACE + 300);
     expect(updates(bc, a.user.id)).toHaveLength(0);
     expect((await User.findById(a.user.id).lean()).lastSeenAt).toBeTruthy(); // still saved
@@ -166,7 +166,9 @@ describe('showPresence=false and the REGISTER snapshot', () => {
     await wc.request('USER_STATUS', { status: 'away' });
     const mc = await connect(ctx, me);
     const r = await mc.request('REGISTER', {});
-    expect(r.payload.data.presence).toEqual({ [online.user.id]: { status: 'online' }, [away.user.id]: { status: 'away' } });
+    expect(Array.isArray(r.payload.data.presence)).toBe(true); // CONTRACT_DECISIONS A1
+    expect(r.payload.data.presence).toHaveLength(2);
+    expect(r.payload.data.presence).toEqual(expect.arrayContaining([{ userId: online.user.id, status: 'online' }, { userId: away.user.id, status: 'away' }]));
     expect(oc.ws.readyState).toBe(1);
   });
 });

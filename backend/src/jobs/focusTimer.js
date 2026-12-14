@@ -65,7 +65,7 @@ export function createFocusTimer({ rooms, broadcast, logger, tickMs = TICK_MS, s
       try { await rearmAll(); } catch (err) { logger.error({ err }, 'focus timer: re-arm from MongoDB failed'); }
       tick = setInterval(() => {
         ticks += 1;
-        const serverNow = Date.now();
+        const serverNow = new Date().toISOString();
         for (const [roomId, { endsAt }] of armed) {
           broadcast.toRoom(roomKey.focus(roomId), S2C.ROOM_TIMER_UPDATE, { roomId, status: 'running', endsAt: endsAt.toISOString(), serverNow });
         }

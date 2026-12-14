@@ -56,3 +56,17 @@ export const pollCreatePayload = z.object({
 });
 export const pollVotePayload = z.object({ pollId: objectId, optionIds: z.array(z.string().max(20)).max(20) });
 export const pollIdPayload = z.object({ pollId: objectId });
+
+// Canvas (CONTRACT_DECISIONS Section C). Shape and size only; access and stroke rules live in canvas.service.
+export const canvasOwnerPayload = z.object({ ownerType: z.enum(['conversation', 'room']), ownerId: objectId });
+// `points` is a flat [x, y, ...] list of normalised 0..1 values; "<= 100 points per frame" = <= 200 numbers (a point is an x,y pair).
+export const canvasUpdatePayload = z.object({
+  ownerType: z.enum(['conversation', 'room']),
+  ownerId: objectId,
+  strokeId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  phase: z.enum(['start', 'move', 'end']),
+  tool: z.enum(['pen', 'eraser', 'line', 'rect', 'ellipse']),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  size: z.number().int().min(1).max(32),
+  points: z.array(z.number().min(0).max(1)).max(200),
+}).refine((p) => p.tool === 'eraser' || p.color !== undefined, { message: 'color is required except for the eraser', path: ['color'] });

@@ -31,7 +31,8 @@ describe('upgrade authentication (protocol 1)', () => {
     const ready = c.ofType('READY')[0];
     expect(ready.v).toBe(1);
     expect(ready.payload.userId).toBe(alice.user.id);
-    expect(Math.abs(ready.payload.serverNow - Date.now())).toBeLessThan(5000);
+    expect(typeof ready.payload.serverNow).toBe('string'); // CONTRACT_DECISIONS A3: ISO 8601
+    expect(Math.abs(Date.parse(ready.payload.serverNow) - Date.now())).toBeLessThan(5000);
     expect(ready.payload.heartbeatSec).toBeGreaterThanOrEqual(0);
     c.ws.close();
   });
@@ -57,8 +58,8 @@ describe('envelope and pipeline (protocol 2, 3)', () => {
     expect((await p).payload).toMatchObject({ code: 'INVALID_ENVELOPE', replyTo: 'x1' });
   });
   it('unknown type -> UNKNOWN_TYPE', async () => { expect((await c.request('NOPE')).payload.code).toBe('UNKNOWN_TYPE'); });
-  it('canvas events are not registered yet (deferred to Phase 6) -> UNKNOWN_TYPE', async () => {
-    expect((await c.request('CANVAS_JOIN', { ownerType: 'room', ownerId: 'a'.repeat(24) })).payload.code).toBe('UNKNOWN_TYPE');
+  it('canvas events are registered since Phase 6: an unknown room is NOT_FOUND, not UNKNOWN_TYPE', async () => {
+    expect((await c.request('CANVAS_JOIN', { ownerType: 'room', ownerId: 'a'.repeat(24) })).payload.code).toBe('NOT_FOUND');
   });
   it('TYPING_START is not implemented until Phase 4 and, like every no-reply event, is dropped without an ERROR', async () => {
     const before = c.ofType('ERROR').length;
