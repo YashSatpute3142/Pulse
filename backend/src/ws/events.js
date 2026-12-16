@@ -66,5 +66,11 @@ export function bindServiceEvents({ connections, rooms, broadcast, logger }) {
     broadcast.toUsers([userId], S2C.ACTIVITY_CHANGED, { userId, activity });
   });
 
+  // A participant left a focus room (over WS or HTTP): their sockets stop receiving room traffic and can no longer relay canvas frames.
+  on(EVENTS.ROOM_MEMBERSHIP, ({ roomId, userId }) => {
+    for (const s of connections.socketsOf(userId)) rooms.leave(roomKey.focus(roomId), s);
+    leaveCanvas({ connections, rooms }, userId, 'room', roomId);
+  });
+
   return () => { for (const [name, fn] of listeners) events.off(name, fn); };
 }

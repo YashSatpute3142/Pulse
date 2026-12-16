@@ -199,7 +199,7 @@ describe('persistStroke requires epochAtStart', () => {
 });
 
 describe('authorize (members / participants, and who can clear)', () => {
-  it('conversation: active members may use it, non-members get 404, only group admin/owner can clear; DM members cannot', async () => {
+  it('conversation: active members may use it, non-members get 404, only group admin/owner can clear; either DM member can (I3)', async () => {
     const [own, mem, mem2, out] = await Promise.all([1, 2, 3, 4].map(() => registerUser(ctx.http)));
     for (const u of [mem, mem2]) await befriend(ctx.http, own, u);
     const g = await makeGroup(ctx.http, own, [mem, mem2]);
@@ -210,7 +210,13 @@ describe('authorize (members / participants, and who can clear)', () => {
     await persist({ type: 'conversation', id: g.id }, sid(1));
     expect((await canvas.clearAs(own.user.id, 'conversation', g.id)).epoch).toBe(1);
     const dm = await makeDm(ctx.http, own, mem);
-    expect((await canvas.authorize(mem.user.id, 'conversation', dm.id)).canClear).toBe(false);
+    // CONTRACT_DECISIONS I3: a direct conversation has no admin, so either active member may clear. Strangers still get 404.
+    expect(await canvas.authorize(mem.user.id, 'conversation', dm.id)).toEqual({ canClear: true, canWrite: true });
+    expect(await canvas.authorize(own.user.id, 'conversation', dm.id)).toEqual({ canClear: true, canWrite: true });
+    await expect(canvas.authorize(out.user.id, 'conversation', dm.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(canvas.clearAs(out.user.id, 'conversation', dm.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect((await canvas.clearAs(mem.user.id, 'conversation', dm.id)).epoch).toBe(1);
+    expect((await canvas.clearAs(own.user.id, 'conversation', dm.id)).epoch).toBe(2);
   });
   it('conversation: a member who left loses access', async () => {
     const [own, mem, mem2] = await Promise.all([1, 2, 3].map(() => registerUser(ctx.http)));

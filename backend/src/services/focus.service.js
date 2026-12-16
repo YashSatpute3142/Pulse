@@ -6,6 +6,7 @@ import { isValidId, toObjectId } from '../utils/ids.js';
 import { toUser } from '../utils/serializers.js';
 import { LIMITS } from '../constants/limits.js';
 import { friendsAmong } from './access.service.js';
+import { events, EVENTS } from '../utils/events.js';
 
 // Focus Rooms (API_CONTRACT 4.8, WEBSOCKET_PROTOCOL ROOM_*). HTTP reads live here; the write functions are called by Chat 04's
 // WS handlers, which broadcast what they return (these functions do not emit). The server is the only timer authority (protocol 9).
@@ -182,6 +183,8 @@ export async function leaveRoom(userId, roomId) {
     if (c) { cur = c; cancelled = true; }
   }
   const systemMessage = left && !cancelled ? await systemLine(room._id, 'leave', userId) : null;
+  // Tell the ws layer (any caller, WS or HTTP) so the leaver's sockets stop receiving room traffic and cannot relay canvas frames.
+  if (left) events.emit(EVENTS.ROOM_MEMBERSHIP, { roomId: String(room._id), userId: String(userId), change: 'left' });
   // `audience` is computed from the room BEFORE the leave so the leaver (and, on cancel, everyone) still gets the final state.
   return { room: await serializeRoom(cur), left, cancelled, systemMessage, audience: audienceOf(room) };
 }

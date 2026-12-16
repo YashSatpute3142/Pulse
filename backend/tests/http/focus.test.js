@@ -4,6 +4,7 @@ import { startTestApp, resetDb, registerUser, befriend, bearer, oid, mongoose } 
 import { FocusRoom } from '../../src/models/FocusRoom.js';
 import { RoomMessage } from '../../src/models/RoomMessage.js';
 import * as svc from '../../src/services/focus.service.js';
+import { events, EVENTS } from '../../src/utils/events.js';
 
 let t;
 const http = () => t.http();
@@ -111,6 +112,24 @@ describe('join / leave', () => {
     expect((await get(a, `/${room.id}/messages`)).status).toBe(200);
     expect((await svc.joinRoom(id(a), room.id)).joined).toBe(true);
     expect((await get(a, `/${room.id}`)).body.data.participants).toHaveLength(2);
+  });
+  it('emits room:membership { roomId, userId, change: "left" } once when a participant actually leaves (not on an idempotent repeat)', async () => {
+    const { host, a } = await setup();
+    const { room } = await svc.createRoom(id(host), { title: 'E', durationSec: 600, inviteUserIds: [id(a)] });
+    await svc.joinRoom(id(a), room.id);
+    const seen = [];
+    const on = (e) => seen.push(e);
+    events.on(EVENTS.ROOM_MEMBERSHIP, on);
+    try {
+      await svc.leaveRoom(id(a), room.id);
+      await svc.leaveRoom(id(a), room.id); // idempotent: no second event
+      await svc.leaveRoom(id(host), room.id); // the host leaving a lobby also leaves: its own event
+    } finally { events.off(EVENTS.ROOM_MEMBERSHIP, on); }
+    expect(EVENTS.ROOM_MEMBERSHIP).toBe('room:membership');
+    expect(seen).toEqual([
+      { roomId: room.id, userId: id(a), change: 'left' },
+      { roomId: room.id, userId: id(host), change: 'left' },
+    ]);
   });
   it('host leaving a lobby cancels the room; host leaving a running room does not', async () => {
     const { host } = await setup();

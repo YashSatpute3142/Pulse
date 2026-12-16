@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { registerUser, befriend, makeDm, makeGroup, bearer } from '../helpers/app.js';
-import { startWsApp, startExtra, connect } from './wsHelpers.js';
+import { startWsApp, startExtra, connect, until } from './wsHelpers.js';
+import * as focusService from '../../src/services/focus.service.js';
 import { CanvasSession } from '../../src/models/CanvasSession.js';
 import { CanvasStroke } from '../../src/models/CanvasStroke.js';
 import { FocusRoom } from '../../src/models/FocusRoom.js';
@@ -28,7 +29,7 @@ async function draw(c, other, o, strokeId, points = [0.1, 0.1, 0.2, 0.2, 0.3, 0.
 }
 
 beforeAll(async () => {
-  ctx = await startWsApp({ rateGroups: { canvas: { capacity: 5000, windowMs: 1000 } } }); // the 20 frames/s limit is tested separately below
+  ctx = await startWsApp({ rateGroups: { canvas: { capacity: 5000, windowMs: 1000 } } }); // the 30 frames/s limit is tested separately below
   [alice, bob, carol, dave] = [await registerUser(ctx.http), await registerUser(ctx.http), await registerUser(ctx.http), await registerUser(ctx.http)];
   await befriend(ctx.http, alice, bob); await befriend(ctx.http, alice, carol);
   group = await makeGroup(ctx.http, alice, [bob, carol]); // alice owner, bob and carol members
@@ -213,14 +214,18 @@ describe('clear', () => {
     expect(await CanvasStroke.countDocuments({ strokeId: id })).toBe(0);
     expect(relayed(a1, id, 'end')).toHaveLength(0);
   });
-  it('in a direct conversation both members can use the canvas; clearing follows canvas.service (see report: it refuses both)', async () => {
+  it('in a direct conversation both members can use the canvas and either may clear it (CONTRACT_DECISIONS I3); a stranger cannot', async () => {
     const o2 = conv(dm.id);
     await join(a1, o2); await join(b1, o2);
     const id = sid();
     await draw(a1, b1, o2, id);
     expect((await join(c1, o2)).payload.code).toBe('NOT_FOUND'); // carol is not in the DM
+    const pb = b1.nextOf('CANVAS_CLEARED');
     const r = await a1.request('CANVAS_CLEAR', o2);
-    expect(r.payload.code).toBe('FORBIDDEN'); // canvas.service.canClear is admin/owner only and DM members are both 'member'
+    expect(r.type).toBe('ACK'); expect(r.payload.data).toEqual({ epoch: 1 });
+    expect((await pb).payload).toMatchObject({ ...o2, userId: alice.user.id, epoch: 1 });
+    expect((await b1.request('CANVAS_CLEAR', o2)).payload.data).toEqual({ epoch: 2 }); // the other member too
+    expect((await d1.request('CANVAS_CLEAR', o2)).payload.code).toBe('NOT_FOUND');
   });
 });
 
@@ -291,6 +296,34 @@ describe('room canvas: access, closed room, leaving', () => {
   });
 });
 
+describe('a participant who leaves a room over HTTP (service event room:membership)', () => {
+  it('is taken out of focus:<id> and canvas:room:<id>, and can no longer relay start or move', async () => {
+    const [host, member] = [await registerUser(ctx.http), await registerUser(ctx.http)];
+    await befriend(ctx.http, host, member);
+    const [h1, m1, m2] = [await connect(ctx, host), await connect(ctx, member), await connect(ctx, member)];
+    const room = (await h1.request('ROOM_CREATE', { title: 'Leave test', durationSec: 1500, inviteUserIds: [member.user.id] })).payload.data.room;
+    const o = { ownerType: 'room', ownerId: room.id };
+    await h1.request('ROOM_JOIN', { roomId: room.id }); await m1.request('ROOM_JOIN', { roomId: room.id }); await m2.request('ROOM_JOIN', { roomId: room.id });
+    await join(h1, o); await join(m1, o); await join(m2, o);
+    const before = upd(m1, o, sid(), 'start', [0.1, 0.1]);
+    await h1.waitFor((f) => f.type === 'CANVAS_UPDATED' && f.payload.points?.[0] === 0.1);
+    void before;
+    expect(ctx.wsServer.rooms.size(`canvas:room:${room.id}`)).toBe(3);
+    // No HTTP route calls it yet; the service is the path any HTTP handler will take, and it is what emits the event.
+    const r = await focusService.leaveRoom(member.user.id, room.id);
+    expect(r.left).toBe(true);
+    expect(await until(() => ctx.wsServer.rooms.size(`canvas:room:${room.id}`) === 1)).toBe(true);
+    expect(ctx.wsServer.rooms.size(`focus:${room.id}`)).toBe(1); // only the host's socket is left
+    for (const c of [m1, m2]) {
+      const f = upd(c, o, sid(), 'start', [0.3, 0.3]);
+      expect((await errorFor(c, f)).payload.code).toBe('FORBIDDEN');
+    }
+    await h1.quiet(200);
+    expect(h1.ofType('CANVAS_UPDATED').filter((f) => f.payload.points?.[0] === 0.3)).toHaveLength(0);
+    expect((await join(m1, o)).payload.code).toBe('FORBIDDEN');
+  });
+});
+
 describe('leaving a conversation removes the socket from its canvas', () => {
   it('after the member is removed, the socket is out of the canvas room and can no longer draw or join', async () => {
     const g = await makeGroup(ctx.http, alice, [bob, carol]); const o = conv(g.id);
@@ -306,8 +339,8 @@ describe('leaving a conversation removes the socket from its canvas', () => {
   });
 });
 
-describe('rate limit (20 frames/s per socket, protocol Section 4)', () => {
-  it('a flood of canvas frames is cut off: only about one second\'s worth is relayed, extra frames get no reply, and abuse closes the socket with 1008', async () => {
+describe('rate limit (30 frames/s sustained, burst 40, protocol Section 4)', () => {
+  it('a flood of canvas frames is cut off: only the burst of 40 is relayed, extra frames get no reply, and abuse closes the socket with 1008', async () => {
     const ctx2 = await startExtra(ctx); // default rate groups
     try {
       const g = await makeGroup(ctx.http, alice, [bob, carol]); const o = conv(g.id);
@@ -316,7 +349,23 @@ describe('rate limit (20 frames/s per socket, protocol Section 4)', () => {
       for (let i = 0; i < 120; i += 1) upd(f, o, sid(), 'start', [0.1, 0.1]);
       expect((await f.closed())?.code).toBe(1008);
       const got = w.ofType('CANVAS_UPDATED').length;
-      expect(got).toBeGreaterThan(0); expect(got).toBeLessThanOrEqual(30);
+      expect(got).toBeGreaterThanOrEqual(35); expect(got).toBeLessThanOrEqual(60); // the burst of 40 (plus a little refill), not 120
     } finally { await ctx2.stop(); }
+  });
+});
+
+describe('canvas rate bucket (unit, injected clock)', () => {
+  it('allows a burst of 40, then 30 per second sustained, and flags abuse on the third rejection within 60 s', async () => {
+    const { createRateLimiter } = await import('../../src/ws/rateLimiter.js');
+    let t = 1_000_000; const rl = createRateLimiter({ now: () => t });
+    for (let i = 0; i < 40; i += 1) expect(rl.take('CANVAS_UPDATE').ok, `burst ${i}`).toBe(true);
+    expect(rl.take('CANVAS_UPDATE')).toEqual({ ok: false, abusive: false });          // 41st
+    t += 1000;                                                                          // one second refills 30 tokens (not 40)
+    let ok = 0; for (let i = 0; i < 40; i += 1) if (rl.take('CANVAS_UPDATE').ok) ok += 1;
+    expect(ok).toBe(30);
+    expect(rl.take('CANVAS_UPDATE').abusive).toBe(true);                               // 3rd rejection inside 60 s (41st, 31st..., this one)
+    // sustained: 30 frames every second for 10 s never trips the limit
+    t += 60_000; const rl2 = createRateLimiter({ now: () => t });
+    for (let s = 0; s < 10; s += 1) { for (let i = 0; i < 30; i += 1) expect(rl2.take('CANVAS_UPDATE').ok).toBe(true); t += 1000; }
   });
 });

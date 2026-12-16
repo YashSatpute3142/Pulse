@@ -14,6 +14,8 @@ import { EventEmitter } from 'node:events';
  *  activity:changed       { userId, activity|null }                    -> WS ACTIVITY_CHANGED. Emitted by activity.service for BOTH the WS and HTTP paths.
  *                                                                      Audience: activity.service.activityAudience(userId) (visibility-filtered); activity null = cleared
  *  message:read           { conversationId, userId, lastReadMessageId } -> WS MESSAGE_READ_UPDATED (filter by each viewer's showReadReceipts)
+ *  room:membership       { roomId, userId, change: 'left' }           -> WS: drop the user's sockets from focus:<id> and canvas:room:<id>. Emitted by
+ *                                                                      focus.service.leaveRoom for every caller (WS or HTTP) when a participant actually leaves
  *
  * Message writes (send / edit / delete / react) arrive through WS handlers, which call message.service and broadcast the
  * returned value themselves, so message.service does not emit for those.
@@ -27,4 +29,5 @@ export const EVENTS = Object.freeze({
   CONVERSATION_REMOVED: 'conversation:removed',
   MESSAGE_READ: 'message:read',
   ACTIVITY_CHANGED: 'activity:changed',
+  ROOM_MEMBERSHIP: 'room:membership',
 });

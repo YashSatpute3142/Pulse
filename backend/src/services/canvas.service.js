@@ -40,13 +40,14 @@ function checkOwner(ownerType, ownerId) {
  *  - WRITE (stroke `end`, clear): conversation members; a room only while it is `lobby` or `running`. canWrite is false for a completed or
  *    cancelled room. Pass { write: true } to make authorize throw CONFLICT "Room is closed" instead of returning canWrite: false
  *    (the handler uses that on `end`, before persistStroke).
- *  - canClear: conversation admin/owner, or the room host (and, for a room, only while canWrite).
+ *  - canClear: either active member of a direct conversation, a group's admin/owner, or the room host (and, for a room, only while canWrite).
  */
 export async function authorize(userId, ownerType, ownerId, { write = false } = {}) {
   checkOwner(ownerType, ownerId);
   if (ownerType === 'conversation') {
     const conv = await loadConversationForMember(ownerId, userId);
-    return { canClear: !!isAdminRole(myMembership(conv, userId)), canWrite: true };
+    // A direct conversation has no admin: either active member may clear (CONTRACT_DECISIONS I3). Groups: admin or owner.
+    return { canClear: conv.type === 'direct' || !!isAdminRole(myMembership(conv, userId)), canWrite: true };
   }
   const room = await FocusRoom.findById(ownerId).lean();
   if (!room) throw ApiError.notFound('Room not found.');

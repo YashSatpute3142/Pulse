@@ -64,3 +64,16 @@ Apply D1 (`MAX_LABEL` 60) and optionally D2. Do not build Canvas until Chat 00 r
 **Chat 07:** add the B4 residuals from `CONTRACT_DECISIONS.md` H2 (5 tabs on one stale token; late head vs. family revoke).
 **Chat 08:** `COOKIE_SAMESITE=none` is now explicit; the Vercel rewrite remains the preferred route.
 **Owner:** put the code in one git repository and commit each chat's zip in order; refresh the local tree from Chat 03's latest zip; run `npm test` and tell Chat 00 the result; give every chat the current `docs/` folder.
+
+---
+## Round 6 (2026-12-13)
+**Chat 03:** done. Nothing further is owed. Stand by for bug reports from integration.
+**Chat 04:** order: (1) `CANVAS_*` handlers (H3, H4, H7) and your reply on Section C; (2) fix `phase5.activity.test.js` (3 tests got an earlier `ACTIVITY_CHANGED`; match the specific event) and the restart re-arm test: 10 runs of each file plus the full suite, report the counts; (3) merge A1, A3, A6, Section C into the protocol; send Section 14. Backend now is Chat 03's final tree (437 tests).
+**Chat 02:** small fixes now (`MAX_LABEL` 60, optional `VITE_WS_URL` warning); Canvas UI after Chat 00 releases it.
+
+---
+## Round 7 (2026-12-14)
+**Chat 03 (small round):** (1) `authorize`: in a **direct** conversation either active member has `canClear` (groups unchanged: admin or owner); change the test that asserts DM members cannot clear, and keep the stranger and removed-member cases. (2) `focus.service` emits a room-membership event when a participant leaves or is removed over HTTP (name it, tell Chat 04). Report test counts as usual.
+**Chat 04:** (1) `phase5.activity.test.js` is still the 2026-12-13 file: make its three tests wait for the specific event (type and payload), then 10 runs of that file plus the full suite. (2) Canvas bucket: 30 frames/s sustained, burst 40. (3) Add close code 1011 and the 2 MB slow-consumer rule to Sections 1 and 12. (4) Remove sockets from `canvas:room:<id>` on Chat 03's new event. Section 15 of the protocol has the answers to items 34, 37, 38, 40 and confirms the rest.
+**Chat 02:** the Canvas UI is released. Read `WEBSOCKET_PROTOCOL.md` Sections 12a, 14 (items 28 to 41) and 15, and `CONTRACT_DECISIONS.md` I5. Keep the 4:3 ratio in one constant.
+**Chat 05:** nothing further on the canvas. When the owner asks: a production index and retention checklist for Chat 08 (indexes per model, TTLs, `db:sync-indexes` steps), and the migration script if the Phase 0 audit finds old data.
