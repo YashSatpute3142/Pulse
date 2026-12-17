@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Timer } from 'lucide-react';
+import { ArrowLeft, PenLine, Timer } from 'lucide-react';
 import { Button } from '../components/ui/Button.jsx';
 import { Modal } from '../components/ui/Modal.jsx';
 import { Skeleton } from '../components/ui/Skeleton.jsx';
@@ -16,6 +16,7 @@ import { isHost } from '../features/focus/cache.js';
 import { TimerRing } from '../features/focus/components/TimerRing.jsx';
 import { ParticipantRow } from '../features/focus/components/ParticipantRow.jsx';
 import { RoomChat } from '../features/focus/components/RoomChat.jsx';
+import { CanvasPanel } from '../features/canvas/CanvasPanel.jsx';
 import { InviteModal } from '../features/focus/components/InviteModal.jsx';
 
 function Back() {
@@ -30,6 +31,9 @@ function Room({ room, messages, offset }) {
   const h1 = usePageFocus();
   const remaining = useRemaining(room, offset);
   const [invite, setInvite] = useState(false);
+  const [canvas, setCanvas] = useState(false);
+  const closeCanvas = useCallback(() => setCanvas(false), []);
+  const nameOf = useCallback((id) => room.participants.find((p) => p.user.id === id)?.user.displayName, [room.participants]);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [busy, setBusy] = useState('');
   const host = isHost(room, user.id);
@@ -53,7 +57,10 @@ function Room({ room, messages, offset }) {
   return (
     <div className="flex min-h-full flex-col lg:h-full lg:flex-row">
       <div className="flex min-w-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pb-8 pt-4 md:px-8 md:pt-8">
-        <Back />
+        <div className="flex items-center justify-between">
+          <Back />
+          {(member || host) && <Button variant="ghost" size="sm" onClick={() => setCanvas(true)}><PenLine size={16} strokeWidth={1.5} aria-hidden="true" />Canvas</Button>}
+        </div>
         <header className="text-center">
           <h1 ref={h1} tabIndex={-1} className="font-display text-[26px] font-semibold text-ink outline-none md:text-[30px]">{room.title}</h1>
           <p className="mt-1 font-mono text-[13px] text-ink-muted">{Math.round(room.durationSec / 60)} minute session</p>
@@ -71,6 +78,7 @@ function Room({ room, messages, offset }) {
       <aside aria-label="Chat" className="flex h-[420px] shrink-0 flex-col border-t border-line lg:h-full lg:w-[360px] lg:border-l lg:border-t-0">
         <RoomChat room={room} messages={messages} meId={user.id} canWrite={member && live} />
       </aside>
+      <CanvasPanel open={canvas} onClose={closeCanvas} title={room.title} ownerType="room" ownerId={room.id} meId={user.id} room={room} nameOf={nameOf} />
       <InviteModal open={invite} onClose={() => setInvite(false)} room={room} />
       <Modal open={confirmCancel} onClose={() => setConfirmCancel(false)} title="Cancel this room?"
         footer={(<><Button variant="ghost" onClick={() => setConfirmCancel(false)}>Keep room</Button><Button variant="danger" onClick={cancel} loading={busy === 'cancel'}>Cancel room</Button></>)}>

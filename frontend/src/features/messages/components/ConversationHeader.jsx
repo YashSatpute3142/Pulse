@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronLeft, Info, PanelRight } from 'lucide-react';
+import { ChevronLeft, Info, PanelRight, PenLine } from 'lucide-react';
 import { Avatar } from '../../../components/ui/Avatar.jsx';
 import { IconButton } from '../../../components/ui/IconButton.jsx';
 import { Modal } from '../../../components/ui/Modal.jsx';
@@ -17,7 +17,7 @@ import { useShell } from '../../../layouts/shellContext.js';
  * Mobile: back chevron (44), avatar 32, name + status line; tapping it opens the Details sheet. Desktop: avatar 36.
  * The only h1 on the route; focus moves here on navigation.
  */
-export function ConversationHeader({ conversation, meId }) {
+export function ConversationHeader({ conversation, meId, onOpenCanvas }) {
   const mobile = useIsMobile();
   const [details, setDetails] = useState(false);
   const { activityDocked, activityCollapsed, toggleActivity, openActivityDrawer } = useShell();
@@ -44,6 +44,7 @@ export function ConversationHeader({ conversation, meId }) {
         {info}
       </button>
       {showPanelToggle && <IconButton label="Show live activity" onClick={activityDocked ? toggleActivity : openActivityDrawer}><PanelRight size={18} strokeWidth={1.5} aria-hidden="true" /></IconButton>}
+      {onOpenCanvas && <IconButton label="Open canvas" onClick={onOpenCanvas}><PenLine size={18} strokeWidth={1.5} aria-hidden="true" /></IconButton>}
       <IconButton label="Conversation details" onClick={() => setDetails(true)}><Info size={18} strokeWidth={1.5} aria-hidden="true" /></IconButton>
 
       <Modal open={details} onClose={() => setDetails(false)} title={conversation.type === 'group' ? title : 'Details'}>

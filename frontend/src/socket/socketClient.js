@@ -170,11 +170,11 @@ export function createSocketClient({ getTicket, getUrl, bus, onStatus, onFinal, 
       try { s?.close(code); } catch { /* ignore */ }
       setStatus('closed');
     },
-    /** Resolves with ACK data. Rejects when not open, on ERROR, on timeout, or if the socket closes first. */
-    send(type, payload = {}, { timeoutMs = 10000 } = {}) {
+    /** Optional options.id lets the caller know the frame id (canvas matches ERROR.replyTo to its own end frame). Resolves with ACK data. Rejects when not open, on ERROR, on timeout, or if the socket closes first. */
+    send(type, payload = {}, { timeoutMs = 10000, id: frameId } = {}) {
       if (status !== 'open' || !ws) return Promise.reject(Object.assign(new Error('Not connected'), { code: 'NOT_CONNECTED' }));
       let id;
-      try { id = sendRaw(type, payload); } catch (e) { return Promise.reject(e); }
+      try { id = sendRaw(type, payload, frameId); } catch (e) { return Promise.reject(e); }
       if (NO_ACK.has(type)) return Promise.resolve(undefined);
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => { pending.delete(id); reject(Object.assign(new Error('Timed out'), { code: 'TIMEOUT' })); }, timeoutMs);

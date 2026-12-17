@@ -13,16 +13,20 @@ import { PageHeader } from '../layouts/PageHeader.jsx';
 import { EmptyState } from '../components/common/EmptyState.jsx';
 import { ErrorState } from '../components/common/ErrorState.jsx';
 import { Skeleton } from '../components/ui/Skeleton.jsx';
+import { CanvasPanel } from '../features/canvas/CanvasPanel.jsx';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 
 function View({ conversation, meId }) {
   const { setActiveConversation } = useMessaging();
   const [replyTo, setReplyTo] = useState(null);
+  const [canvas, setCanvas] = useState(false);
+  const closeCanvas = useCallback(() => setCanvas(false), []);
+  const nameOf = useCallback((id) => memberById(conversation, id)?.displayName, [conversation]);
   useEffect(() => { setActiveConversation(conversation.id); return () => setActiveConversation(null); }, [conversation.id, setActiveConversation]);
   const reply = useCallback((m) => setReplyTo(m), []);
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <ConversationHeader conversation={conversation} meId={meId} />
+      <ConversationHeader conversation={conversation} meId={meId} onOpenCanvas={() => setCanvas(true)} />
       <MessageList conversation={conversation} meId={meId} onReply={reply} />
       <TypingLine conversation={conversation} meId={meId} />
       <Composer
@@ -30,6 +34,7 @@ function View({ conversation, meId }) {
         replyTo={replyTo} replySender={replyTo ? (memberById(conversation, replyTo.senderId)?.displayName || 'Former member') : ''}
         onCancelReply={() => setReplyTo(null)}
       />
+      <CanvasPanel open={canvas} onClose={closeCanvas} title={conversationTitle(conversation, meId)} ownerType="conversation" ownerId={conversation.id} meId={meId} conversation={conversation} nameOf={nameOf} />
     </div>
   );
 }
