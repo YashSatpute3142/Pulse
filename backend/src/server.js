@@ -4,6 +4,7 @@ import { connectDb, disconnectDb } from './config/db.js';
 import { createApp } from './app.js';
 import { createWsServer } from './ws/index.js';
 import { createUploadSweeper } from './jobs/uploadSweeper.js';
+import { stopPasswordHasher } from './utils/passwordHasher.js';
 import { logger } from './utils/logger.js';
 
 export async function startServer() {
@@ -28,6 +29,7 @@ export async function startServer() {
     force.unref();
     await uploadSweeper.stop();
     await wsServer.close();
+    await stopPasswordHasher();
     server.close(async () => {
       await disconnectDb();
       process.exit(0);

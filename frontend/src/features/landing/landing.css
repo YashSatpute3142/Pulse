@@ -1,0 +1,15 @@
+/* Marketing page only (LANDING_PAGE_SPEC). Self-hosted latin subsets (SIL OFL), served from /public/fonts.
+   Display font: weight 600 only. font-display: swap. The display file is also preloaded in index.html. */
+@font-face { font-family: 'Bricolage Grotesque'; font-style: normal; font-weight: 600; font-display: swap; src: url('/fonts/bricolage-grotesque-600.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Sans'; font-style: normal; font-weight: 400 600; font-display: swap; src: url('/fonts/instrument-sans-latin.woff2') format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-style: normal; font-weight: 400 500; font-display: swap; src: url('/fonts/jetbrains-mono-latin.woff2') format('woff2'); }
+
+/* Scroll reveal (Reveal.jsx): opacity and a short lift only. No blur, glow or parallax. */
+[data-reveal] { transition: opacity 600ms cubic-bezier(.2,.7,.2,1) var(--reveal-delay, 0ms), transform 600ms cubic-bezier(.2,.7,.2,1) var(--reveal-delay, 0ms); will-change: opacity, transform; }
+[data-reveal='hidden'] { opacity: 0; transform: translateY(20px); }
+@media (min-width: 1024px) {
+  [data-reveal='hidden'][data-from='left'] { transform: translateX(-24px); }
+  [data-reveal='hidden'][data-from='right'] { transform: translateX(24px); }
+}
+[data-reveal='shown'] { opacity: 1; transform: none; will-change: auto; }
+@media (prefers-reduced-motion: reduce) { [data-reveal] { opacity: 1 !important; transform: none !important; transition: none !important; } }

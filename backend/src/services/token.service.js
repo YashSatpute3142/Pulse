@@ -11,8 +11,12 @@ const MAX_LEEWAY_HOPS = 3; // CONTRACT_DECISIONS B4 (Option 1): the presented to
 const ISSUER = 'pulse';
 const AUDIENCE = 'pulse-api';
 
-export function signAccessToken(user) {
-  return jwt.sign({ tv: user.tokenVersion ?? 0 }, env.JWT_ACCESS_SECRET, {
+/**
+ * `tv` = tokenVersion, `fid` = the refresh family (session) this token belongs to. `fid` lets endpoints outside /auth know WHICH session
+ * is calling without the refresh cookie, which the browser only sends to /api/v1/auth (CONTRACT_DECISIONS J5, BUG-7).
+ */
+export function signAccessToken(user, familyId = null) {
+  return jwt.sign({ tv: user.tokenVersion ?? 0, ...(familyId ? { fid: String(familyId) } : {}) }, env.JWT_ACCESS_SECRET, {
     algorithm: 'HS256',
     subject: String(user._id),
     expiresIn: env.ACCESS_TOKEN_TTL,

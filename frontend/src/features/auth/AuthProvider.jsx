@@ -64,9 +64,12 @@ export function AuthProvider({ children }) {
     dispatch({ type: 'unauthenticated', reason: 'logout' });
   }, [queryClient]);
 
+  /** Replace the signed-in user (after PATCH /users/me). */
+  const updateUser = useCallback((user) => dispatch({ type: 'user-updated', user }), []);
+
   const value = useMemo(
-    () => ({ ...state, login, register, logout, retryBoot: boot }),
-    [state, login, register, logout, boot],
+    () => ({ ...state, login, register, logout, updateUser, retryBoot: boot }),
+    [state, login, register, logout, updateUser, boot],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

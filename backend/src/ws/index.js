@@ -42,8 +42,8 @@ export function createWsServer(httpServer, { logger = defaultLogger, heartbeatMs
   const stopHeartbeat = startHeartbeat(connections, { intervalMs: heartbeatMs, graceMs: heartbeatGraceMs });
   const unbindEvents = bindServiceEvents(ctxBase);
 
-  function onConnection(socket, userId) {
-    socket.meta = { userId, connectedAt: Date.now(), rooms: new Set(), status: 'online', alive: true, queued: 0, chain: Promise.resolve(), limiter: createRateLimiter({ groups: rateGroups ? { ...RATE_GROUPS, ...rateGroups } : RATE_GROUPS }), active: { conversationId: null, roomId: null } };
+  function onConnection(socket, userId, familyId = null) {
+    socket.meta = { userId, familyId, connectedAt: Date.now(), rooms: new Set(), status: 'online', alive: true, queued: 0, chain: Promise.resolve(), limiter: createRateLimiter({ groups: rateGroups ? { ...RATE_GROUPS, ...rateGroups } : RATE_GROUPS }), active: { conversationId: null, roomId: null } };
     const ctx = { ...ctxBase, socket, userId };
 
     for (const old of connections.add(socket)) old.close(WS_CLOSE.TOO_MANY, 'too many connections');
@@ -66,7 +66,7 @@ export function createWsServer(httpServer, { logger = defaultLogger, heartbeatMs
         await syncConversationRooms(ctx);
         for (const fn of onConnect) await fn(ctx);
         if (socket.readyState === 1) presence.onConnect(socket); // fire and forget: announcing online must not delay READY
-        broadcast.toSocket(socket, S2C.READY, { userId, serverNow: new Date().toISOString(), heartbeatSec: Math.round((heartbeatMs ?? WS_LIMITS.HEARTBEAT_MS) / 1000) });
+        broadcast.toSocket(socket, S2C.READY, { userId, serverNow: Date.now(), heartbeatSec: Math.round((heartbeatMs ?? WS_LIMITS.HEARTBEAT_MS) / 1000) });
       } catch (err) {
         logger.error({ err, userId }, 'ws connect setup failed');
         socket.close(WS_CLOSE.INTERNAL, 'setup failed');
@@ -80,9 +80,9 @@ export function createWsServer(httpServer, { logger = defaultLogger, heartbeatMs
     if (closing) { rejectUpgrade(rawSocket, 503); return; }
     rawSocket.on('error', () => {}); // a client that vanishes mid-handshake must not crash the process
     try {
-      const { userId } = await authenticateUpgrade(req);
+      const { userId, familyId } = await authenticateUpgrade(req);
       if (rawSocket.destroyed) return;
-      wss.handleUpgrade(req, rawSocket, head, (socket) => onConnection(socket, userId));
+      wss.handleUpgrade(req, rawSocket, head, (socket) => onConnection(socket, userId, familyId));
     } catch (err) {
       if (err instanceof UpgradeError) rejectUpgrade(rawSocket, err.status);
       else { logger.error({ err }, 'ws upgrade failed'); rejectUpgrade(rawSocket, 500); }

@@ -24,6 +24,9 @@ const routes = [
           },
         ],
       },
+      // Public placeholders (owner decision 2). Outside the guards: reachable signed in or out.
+      { path: '/privacy', lazy: page(() => import('../pages/Privacy.jsx')) },
+      { path: '/terms', lazy: page(() => import('../pages/Terms.jsx')) },
       {
         element: <RequireAuth />,
         children: [

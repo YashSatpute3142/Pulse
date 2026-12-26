@@ -4,13 +4,13 @@ import { parseFrame, FrameError, ackFrame, errorFrame } from './envelope.js';
 
 const CODE_MAP = { TOKEN_REUSED: WS_ERROR.UNAUTHENTICATED, UNSUPPORTED_MEDIA: WS_ERROR.VALIDATION_ERROR };
 // Protocol Section 2: these never get an ACK or ERROR, so an event of this kind that is not implemented yet is dropped silently.
-const NO_REPLY = new Set([C2S.PING, C2S.TYPING_START, C2S.TYPING_STOP, C2S.CANVAS_UPDATE]); // a not-registered CANVAS_UPDATE (custom handler lists) is dropped silently
+const NO_REPLY = new Set([C2S.PING, C2S.TYPING_START, C2S.TYPING_STOP, C2S.CANVAS_UPDATE]);
 const KNOWN = new Set(Object.values(WS_ERROR));
 export const toWsCode = (code) => CODE_MAP[code] || (KNOWN.has(code) ? code : WS_ERROR.INTERNAL);
 
 /**
  * Pipeline (protocol Section 3): parse -> size -> envelope -> rate limit -> type lookup -> zod -> service call -> ACK -> broadcast.
- * A handler is { type, schema, ack = true, reportErrors = false, run(ctx, payload, env) } (`ack: false` + `reportErrors: true` = no ACK, but failures are sent as ERROR) and returns data for the ACK, or { data, after } where `after`
+ * A handler is { type, schema, ack = true, reportErrors = false, run(ctx, payload, env) } (reportErrors: no ACK, but failures still get an ERROR with replyTo) and returns data for the ACK, or { data, after } where `after`
  * runs once the ACK is written (broadcasts). Handlers hold no business logic and never touch the database.
  */
 export function createRouter({ handlers, broadcast, logger, onActivity }) {

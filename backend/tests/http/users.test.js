@@ -109,9 +109,9 @@ describe('GET /users/:id', () => {
 describe('PATCH /users/me', () => {
   it('updates displayName/bio/avatarUrl and keeps displayNameLower (search) in sync', async () => {
     const me = await registerUser(http);
-    const res = await http().patch(`${U}/me`).set(bearer(me.accessToken)).send({ displayName: ' New Name ', bio: 'hello', avatarUrl: 'https://res.cloudinary.com/x/a.png' });
+    const res = await http().patch(`${U}/me`).set(bearer(me.accessToken)).send({ displayName: ' New Name ', bio: 'hello' });
     expect(res.status).toBe(200);
-    expect(res.body.data).toMatchObject({ displayName: 'New Name', bio: 'hello', avatarUrl: 'https://res.cloudinary.com/x/a.png', email: me.payload.email });
+    expect(res.body.data).toMatchObject({ displayName: 'New Name', bio: 'hello', email: me.payload.email });
     expect((await User.findById(me.user.id).lean()).displayNameLower).toBe('new name');
     const other = await registerUser(http);
     expect((await http().get(`${U}/search?q=new%20n`).set(bearer(other.accessToken))).body.data.map((u) => u.id)).toEqual([me.user.id]);
@@ -126,6 +126,8 @@ describe('PATCH /users/me', () => {
     ['displayName too long', { displayName: 'n'.repeat(41) }],
     ['http avatar', { avatarUrl: 'http://x.example/a.png' }],
     ['javascript avatar', { avatarUrl: 'javascript:alert(1)' }],
+    ['external https avatar (J2: only an own upload)', { avatarUrl: 'https://example.com/a.png' }],
+    ['control character in displayName', { displayName: 'bad\u0007name' }],
   ])('400 VALIDATION_ERROR: %s', async (_n, body) => {
     const me = await registerUser(http);
     const res = await http().patch(`${U}/me`).set(bearer(me.accessToken)).send(body);
@@ -164,11 +166,12 @@ describe('POST /users/me/password', () => {
     let emitted = null;
     const on = (e) => { emitted = e; };
     events.on(EVENTS.SESSION_REVOKED, on);
-    const res = await http().post(`${U}/me/password`).set(bearer(me.accessToken)).set('Cookie', `pulse_rt=${me.rt}`)
+    const res = await http().post(`${U}/me/password`).set(bearer(me.accessToken)) // Bearer only: a browser never sends the refresh cookie here (BUG-7)
       .send({ currentPassword: me.payload.password, newPassword: 'a brand new password' });
     events.off(EVENTS.SESSION_REVOKED, on);
     expect(res.status).toBe(204);
-    expect(emitted).toEqual({ userId: me.user.id });
+    expect(emitted).toMatchObject({ userId: me.user.id });
+    expect(emitted.exceptFamilyId).toBeTruthy(); // the caller's own session (from the token's fid) is exempt (J5); the ws test proves what that does to sockets
 
     expect((await http().get('/api/v1/auth/me').set(bearer(me.accessToken))).status).toBe(401); // old access token dead
     expect((await http().post('/api/v1/auth/refresh').set('Cookie', `pulse_rt=${otherDeviceRt}`)).status).toBe(401); // other device logged out

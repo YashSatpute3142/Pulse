@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { Upload, UPLOAD_UNUSED_TTL_SEC } from '../models/Upload.js';
 import { Message } from '../models/Message.js';
+import { User } from '../models/User.js';
 import { getStorage as defaultGetStorage } from '../services/storage/index.js';
 
 /**
@@ -88,7 +89,10 @@ export function createUploadSweeper({ logger, now = () => new Date(), getStorage
     }
   }
 
-  const referenced = (row) => Message.exists({ 'attachments.publicId': row.publicId }); // exact, index-backed (P1)
+  // Referenced = a message holds the file (exact, index-backed, P1) OR it is the uploader's current avatar (lookup by _id, no new index;
+  // CONTRACT_DECISIONS J2). Without the second check Rule B would destroy a live profile photo.
+  const referenced = async (row) => !!(await Message.exists({ 'attachments.publicId': row.publicId }))
+    || !!(await User.exists({ _id: row.uploaderId, avatarUrl: row.url }));
 
   async function sweepOrphans(storage, runAt, stats) {
     const cutoff = new Date(runAt.getTime() - o.orphanGraceMs);

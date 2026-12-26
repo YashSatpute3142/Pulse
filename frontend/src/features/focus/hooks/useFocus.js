@@ -9,12 +9,32 @@ import { fromJoin, remainingMs } from '../cache.js';
 
 export const useFocusRooms = (scope) => useQuery({ queryKey: queryKeys.focusRooms.list(scope), queryFn: () => focusApi.list(scope) });
 
+/**
+ * Joining over the socket is refused for a completed or cancelled room. Such a room stays readable (H3), so load it
+ * over HTTP and show it read-only. If it is not actually finished the original join error stands.
+ */
+async function readFinished(roomId, joinError) {
+  let room;
+  try { room = await focusApi.get(roomId); } catch { throw joinError; }
+  if (room.status !== 'completed' && room.status !== 'cancelled') throw joinError;
+  let messages = [];
+  try { messages = (await focusApi.messages(roomId)) || []; } catch { /* history is only for people who joined; show the room without it */ }
+  return fromJoin({ room, messages, serverNow: Date.now() });
+}
+
 /** Joining happens over the socket (ROOM_JOIN ACK = room + last 50 messages + serverNow). Rejoins after a reconnect (list invalidation). */
 export function useRoom(roomId) {
   const { status, send } = useSocket();
   return useQuery({
     queryKey: queryKeys.focusRooms.detail(roomId),
-    queryFn: async () => fromJoin(await send(C2S.ROOM_JOIN, { roomId })),
+    queryFn: async () => {
+      try {
+        return fromJoin(await send(C2S.ROOM_JOIN, { roomId }));
+      } catch (err) {
+        if (err?.code !== 'CONFLICT') throw err;
+        return readFinished(roomId, err); // "This room has ended."
+      }
+    },
     enabled: status === 'open',
     staleTime: Infinity, refetchOnMount: 'always', refetchOnWindowFocus: false, retry: false,
   });

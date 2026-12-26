@@ -1,15 +1,17 @@
 import { Plus } from 'lucide-react';
 import { Avatar } from '../../../components/ui/Avatar.jsx';
 import { clock } from '../../../utils/time.js';
+import { participantLabels } from '../labels.js';
 
 /** Avatar 48 + name + mono join time, "host" label, dashed Invite circle (host only). */
 export function ParticipantRow({ room, canInvite, onInvite }) {
+  const labels = participantLabels(room.participants);
   return (
     <ul className="flex flex-wrap items-start justify-center gap-4" aria-label="Participants">
       {room.participants.map((p) => (
         <li key={p.user.id} className="flex w-20 flex-col items-center gap-1 text-center">
           <Avatar name={p.user.displayName} src={p.user.avatarUrl} size={48} />
-          <span className="w-full truncate text-[13px] font-medium text-ink">{p.user.displayName.split(' ')[0]}</span>
+          <span title={`${p.user.displayName} (@${p.user.username})`} className="line-clamp-2 w-full break-words text-[13px] font-medium leading-tight text-ink">{labels.get(p.user.id)}</span>
           <span className="font-mono text-[11px] text-ink-muted">{p.user.id === room.hostId ? 'host' : clock(new Date(p.joinedAt))}</span>
         </li>
       ))}

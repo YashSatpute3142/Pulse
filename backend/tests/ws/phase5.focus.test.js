@@ -69,10 +69,10 @@ describe('ROOM_JOIN / ROOM_LEAVE / ROOM_MESSAGE', () => {
     expect(ctx.wsServer.rooms.has(`focus:${room.id}`, ctx.wsServer.connections.socketsOf(stranger.user.id)[0])).toBe(false);
     expect((await s1.request('ROOM_JOIN', { roomId: 'a'.repeat(24) })).payload.code).toBe('NOT_FOUND');
   });
-  it('the host joins; the ACK carries room + messages + serverNow (ISO string) and the socket enters focus:<id>', async () => {
+  it('the host joins; the ACK carries room + messages + serverNow (epoch ms) and the socket enters focus:<id>', async () => {
     const r = await h1.request('ROOM_JOIN', { roomId: room.id });
     expect(r.type).toBe('ACK');
-    expect(Math.abs(Date.parse(r.payload.data.serverNow) - Date.now())).toBeLessThan(5000);
+    expect(Math.abs(r.payload.data.serverNow - Date.now())).toBeLessThan(5000);
     expect(r.payload.data.room.id).toBe(room.id);
     expect(Array.isArray(r.payload.data.messages)).toBe(true);
     expect(ctx.wsServer.rooms.size(`focus:${room.id}`)).toBe(1);
@@ -83,7 +83,7 @@ describe('ROOM_JOIN / ROOM_LEAVE / ROOM_MESSAGE', () => {
     expect(r.payload.data.room.participants.map((p) => p.user.id).sort()).toEqual([host.user.id, member.user.id].sort());
     expect(r.payload.data.messages.some((m) => m.kind === 'join')).toBe(true);
     expect((await ph).payload).toMatchObject({ roomId: room.id, user: { id: member.user.id } });
-    expect((await pmsg).payload.message).toMatchObject({ roomId: room.id, kind: 'join', senderId: member.user.id });
+    expect((await pmsg).payload.message).toMatchObject({ roomId: room.id, kind: 'join', senderId: null, text: `${member.user.displayName} joined` });
     await pause(150);
     expect(ofRoom(m1, 'ROOM_PARTICIPANT_JOINED', room.id)).toHaveLength(0);
   });
@@ -146,9 +146,9 @@ describe('ROOM_START, timer, completion (protocol 9)', () => {
     expect(new Date(started.endsAt).getTime() - new Date(started.startedAt).getTime()).toBe(1500 * 1000);
     expect(Math.abs(new Date(started.startedAt).getTime() - t0)).toBeLessThan(3000);
     for (const f of [await ph, await pm]) expect(f.payload.room.status).toBe('running');
-    expect(typeof (await pm).payload.serverNow).toBe('string');
+    expect(typeof (await pm).payload.serverNow).toBe('number');
     expect(await pt).toMatchObject({ payload: { roomId: room.id, status: 'running', endsAt: started.endsAt } });
-    expect((await pl).payload.message.kind).toBe('start');
+    expect((await pl).payload.message).toMatchObject({ kind: 'start', senderId: null, text: expect.stringMatching(/^Session started · \d\d:\d\d$/) });
     expect(ctx.wsServer.focusTimer.isArmed(room.id)).toBe(true);
   });
   it('starting twice is refused', async () => { expect((await h1.request('ROOM_START', { roomId: room.id })).payload.code).toBe('CONFLICT'); });

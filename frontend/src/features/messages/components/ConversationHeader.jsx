@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronLeft, Info, PanelRight, PenLine } from 'lucide-react';
+import { ChevronLeft, Info, PanelRight, PenLine, UserRound } from 'lucide-react';
 import { Avatar } from '../../../components/ui/Avatar.jsx';
 import { IconButton } from '../../../components/ui/IconButton.jsx';
 import { Modal } from '../../../components/ui/Modal.jsx';
+import { ProfileDialog } from '../../../components/common/ProfileDialog.jsx';
 import { UserRow } from '../../../components/common/UserRow.jsx';
 import { usePresence } from '../../presence/usePresence.js';
 import { useTyping } from '../../presence/useTyping.js';
@@ -20,6 +21,7 @@ import { useShell } from '../../../layouts/shellContext.js';
 export function ConversationHeader({ conversation, meId, onOpenCanvas }) {
   const mobile = useIsMobile();
   const [details, setDetails] = useState(false);
+  const [profileId, setProfileId] = useState(null);
   const { activityDocked, activityCollapsed, toggleActivity, openActivityDrawer } = useShell();
   const title = conversationTitle(conversation, meId);
   const other = conversation.type === 'direct' ? otherMember(conversation, meId) : null;
@@ -45,6 +47,7 @@ export function ConversationHeader({ conversation, meId, onOpenCanvas }) {
       </button>
       {showPanelToggle && <IconButton label="Show live activity" onClick={activityDocked ? toggleActivity : openActivityDrawer}><PanelRight size={18} strokeWidth={1.5} aria-hidden="true" /></IconButton>}
       {onOpenCanvas && <IconButton label="Open canvas" onClick={onOpenCanvas}><PenLine size={18} strokeWidth={1.5} aria-hidden="true" /></IconButton>}
+      {other && <IconButton label={`View ${other.displayName}'s profile`} onClick={() => setProfileId(other.id)}><UserRound size={18} strokeWidth={1.5} aria-hidden="true" /></IconButton>}
       <IconButton label="Conversation details" onClick={() => setDetails(true)}><Info size={18} strokeWidth={1.5} aria-hidden="true" /></IconButton>
 
       <Modal open={details} onClose={() => setDetails(false)} title={conversation.type === 'group' ? title : 'Details'}>
@@ -52,11 +55,12 @@ export function ConversationHeader({ conversation, meId, onOpenCanvas }) {
         <ul className="-mx-4">
           {conversation.members.map((m) => (
             <li key={m.user.id}>
-              <UserRow user={m.user} live={m.user.id !== meId} actions={m.role !== 'member' ? <span className="font-mono text-xs text-ink-muted">{m.role}</span> : null} />
+              <UserRow user={m.user} live={m.user.id !== meId} onOpen={m.user.id !== meId ? (u) => { setDetails(false); setProfileId(u.id); } : undefined} actions={m.role !== 'member' ? <span className="font-mono text-xs text-ink-muted">{m.role}</span> : null} />
             </li>
           ))}
         </ul>
       </Modal>
+      <ProfileDialog userId={profileId} open={!!profileId} onClose={() => setProfileId(null)} />
     </header>
   );
 }

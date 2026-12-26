@@ -67,13 +67,14 @@ function Live({ onClose, title, ownerType, ownerId, meId, conversation, room, na
         <IconButton label="Close canvas" onClick={onClose}><X size={18} strokeWidth={1.5} aria-hidden="true" /></IconButton>
       </header>
       {note && <p role="status" className="border-b border-line bg-s2 px-4 py-2 text-sm text-ink-muted">{note}</p>}
-      <div className="relative flex min-h-0 flex-1 flex-col md:block">
+      {/* The toolbar has its own row (top-left on desktop, bottom on mobile) so it never covers the drawing surface. */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
         {snapshot.phase === 'joining' && <div className="absolute inset-0 z-10 grid place-items-center bg-canvas"><Skeleton className="h-40 w-64" /></div>}
-        <div className="order-1 flex min-h-0 flex-1 flex-col p-3 md:absolute md:inset-0 md:p-4">
-          <CanvasBoard controller={controller} snapshot={snapshot} tool={tool} color={color} size={size} disabled={!ready} nameOf={nameOf} />
-        </div>
-        <div className="order-2 shrink-0 p-2 md:absolute md:left-4 md:top-4 md:z-10 md:p-0">
+        <div className="order-2 shrink-0 p-2 md:order-1 md:px-4 md:pb-0 md:pt-3">
           <CanvasToolbar tool={tool} onTool={setTool} color={color} onColor={setColor} size={size} onSize={setSize} disabled={!ready} showClear={showClear && drawable} onClear={() => setConfirm(true)} />
+        </div>
+        <div className="order-1 flex min-h-0 flex-1 flex-col p-3 md:order-2 md:p-4">
+          <CanvasBoard controller={controller} snapshot={snapshot} tool={tool} color={color} size={size} disabled={!ready} nameOf={nameOf} />
         </div>
       </div>
       <Modal open={confirm} onClose={() => setConfirm(false)} title="Clear the canvas?"

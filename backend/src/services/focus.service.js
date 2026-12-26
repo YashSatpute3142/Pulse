@@ -41,13 +41,29 @@ async function serializeRooms(rooms) {
 }
 export const serializeRoom = async (room) => (await serializeRooms([room]))[0];
 
-export const toRoomMessage = (m) => ({ id: idStr(m._id), roomId: idStr(m.roomId), senderId: m.senderId ? idStr(m.senderId) : null, kind: m.kind, text: m.text ?? '', createdAt: m.createdAt });
+// CONTRACT A3: a system line (kind other than 'text') has senderId null and carries its FINAL text; the client prints it as is.
+// Rows written before 2026-12-18 stored the acting user as senderId with an empty text; they are still sent with senderId null (they age out with the 30 day TTL).
+export const toRoomMessage = (m) => ({
+  id: idStr(m._id), roomId: idStr(m.roomId),
+  senderId: m.kind !== 'text' && m.kind != null ? null : (m.senderId ? idStr(m.senderId) : null),
+  kind: m.kind, text: m.text ?? '', createdAt: m.createdAt,
+});
 
 /** Who a broadcast about this room goes to. */
 export const audienceOf = (room) => ({ participantIds: activeParticipants(room).map((p) => idStr(p.user)), invitedIds: (room.invited || []).map(idStr) });
 
-async function systemLine(roomId, kind, senderId = null) {
-  return toRoomMessage(await RoomMessage.create({ roomId, senderId, kind, text: '' }));
+const mmss = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+
+/** Stored with senderId null and the final text (CONTRACT A3): "Meera joined", "Meera left", "Session started · 25:00", "Session complete". */
+async function systemLine(roomId, kind, { actorId = null, durationSec = 0 } = {}) {
+  let text;
+  if (kind === 'start') text = `Session started · ${mmss(durationSec)}`;
+  else if (kind === 'complete') text = 'Session complete';
+  else {
+    const u = actorId ? await User.findById(actorId).select('displayName').lean() : null;
+    text = `${u?.displayName || 'Someone'} ${kind === 'join' ? 'joined' : 'left'}`.slice(0, 500);
+  }
+  return toRoomMessage(await RoomMessage.create({ roomId, senderId: null, kind, text }));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -157,7 +173,7 @@ export async function joinRoom(userId, roomId) {
     if (upd) { room = upd; joined = true; } else room = await loadRoom(roomId); // lost a race (already joined) or the room just ended
     if (!OPEN.includes(room.status)) throw ApiError.conflict('This room has ended.');
   }
-  const systemMessage = joined ? await systemLine(room._id, 'join', userId) : null;
+  const systemMessage = joined ? await systemLine(room._id, 'join', { actorId: userId }) : null;
   const messages = (await RoomMessage.find({ roomId: room._id }).sort({ _id: -1 }).limit(50).lean()).map(toRoomMessage);
   return { room: await serializeRoom(room), messages, serverNow: new Date(), joined, systemMessage, audience: audienceOf(room) };
 }
@@ -182,7 +198,7 @@ export async function leaveRoom(userId, roomId) {
     const c = await FocusRoom.findOneAndUpdate({ _id: cur._id, status: 'lobby' }, { $set: { status: 'cancelled' } }, { new: true }).lean();
     if (c) { cur = c; cancelled = true; }
   }
-  const systemMessage = left && !cancelled ? await systemLine(room._id, 'leave', userId) : null;
+  const systemMessage = left && !cancelled ? await systemLine(room._id, 'leave', { actorId: userId }) : null;
   // Tell the ws layer (any caller, WS or HTTP) so the leaver's sockets stop receiving room traffic and cannot relay canvas frames.
   if (left) events.emit(EVENTS.ROOM_MEMBERSHIP, { roomId: String(room._id), userId: String(userId), change: 'left' });
   // `audience` is computed from the room BEFORE the leave so the leaver (and, on cancel, everyone) still gets the final state.
@@ -200,7 +216,7 @@ export async function startRoom(hostId, roomId) {
     { new: true },
   ).lean();
   if (!upd) throw ApiError.conflict('This room has already started or ended.');
-  return { room: await serializeRoom(upd), serverNow: now, systemMessage: await systemLine(room._id, 'start', hostId), audience: audienceOf(upd) };
+  return { room: await serializeRoom(upd), serverNow: now, systemMessage: await systemLine(room._id, 'start', { durationSec: room.durationSec }), audience: audienceOf(upd) };
 }
 
 /** ROOM_CANCEL (host only). Idempotent for an already-cancelled room; a completed room cannot be cancelled. */

@@ -1,5 +1,6 @@
 import * as authService from '../services/auth.service.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
+import { findFamilyByToken } from '../services/token.service.js';
 import { setRefreshCookie, clearRefreshCookie, readRefreshCookie } from './cookies.js';
 
 const meta = (req) => ({ userAgent: req.headers['user-agent'] || '', ip: req.ip || '' });
@@ -28,4 +29,11 @@ export const logout = asyncHandler(async (req, res) => {
 });
 
 export const me = asyncHandler(async (req, res) => res.json({ data: await authService.me(req.user.id) }));
-export const wsTicket = asyncHandler(async (req, res) => res.json({ data: authService.wsTicket(req.user.id) }));
+// The access token's `fid` claim says which session is asking (the refresh cookie is only a fallback for older tokens); the socket is bound to
+// that family, so a password change on this device can close the user's OTHER sockets and keep this one (CONTRACT_DECISIONS J5). No family = not bound.
+export const wsTicket = asyncHandler(async (req, res) => {
+  // Session = the access token's `fid` claim; the cookie is only a fallback for tokens issued before that claim existed.
+  const fam = req.user.familyId ? null : await findFamilyByToken(readRefreshCookie(req));
+  const familyId = req.user.familyId ?? (fam && String(fam.userId) === String(req.user.id) ? fam.familyId : null);
+  res.json({ data: authService.wsTicket(req.user.id, familyId) });
+});

@@ -2,6 +2,7 @@
 export const LIMITS = Object.freeze({
   GROUP_MAX_MEMBERS: 50,
   ATTACHMENT_MAX_BYTES: 10 * 1024 * 1024,
+  AVATAR_MAX_BYTES: 2 * 1024 * 1024, // API_CONTRACT 4.2a (v1.4): profile photos jpeg/png/webp, client crops to 512 x 512
   MESSAGE_EDIT_WINDOW_MS: 24 * 60 * 60 * 1000,
   USERNAME_MIN: 3,
   USERNAME_MAX: 24,

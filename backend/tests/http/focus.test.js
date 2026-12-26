@@ -21,6 +21,46 @@ async function setup() {
   return { host, a, b, outsider };
 }
 
+describe('BUG-1 (X9): system lines are system lines (CONTRACT A3)', () => {
+  const isSystem = (m) => m.senderId === null && m.kind !== 'text' && m.text.trim() !== '';
+  it('join, leave, start and complete are stored with senderId null and their FINAL text; the HTTP history and the join snapshot send the same shape', async () => {
+    const { host, a } = await setup();
+    const { room } = await svc.createRoom(id(host), { title: 'R', durationSec: 300, inviteUserIds: [id(a)] });
+    const j = await svc.joinRoom(id(a), room.id);
+    expect(j.systemMessage).toMatchObject({ kind: 'join', senderId: null, text: `${a.user.displayName} joined` });
+    const l = await svc.leaveRoom(id(a), room.id);
+    expect(l.systemMessage).toMatchObject({ kind: 'leave', senderId: null, text: `${a.user.displayName} left` });
+    await svc.joinRoom(id(a), room.id);
+    const st = await svc.startRoom(id(host), room.id);
+    expect(st.systemMessage).toMatchObject({ kind: 'start', senderId: null, text: 'Session started · 05:00' });
+    await svc.sendRoomMessage(id(a), room.id, 'hello'); // a real chat line keeps its sender
+    await FocusRoom.updateOne({ _id: room.id }, { endsAt: new Date(Date.now() - 1) });
+    const done = await svc.completeRoomIfDue(room.id);
+    expect(done.systemMessage).toMatchObject({ kind: 'complete', senderId: null, text: 'Session complete' });
+    // what is in the database
+    const rows = await RoomMessage.find({ roomId: room.id }).lean();
+    for (const r of rows.filter((x) => x.kind !== 'text')) { expect(r.senderId).toBeNull(); expect(r.text).not.toBe(''); }
+    expect(rows.find((x) => x.kind === 'text').senderId.toString()).toBe(id(a));
+    // what the API sends
+    const hist = (await get(a, `/${room.id}/messages`)).body.data;
+    expect(hist.map((m) => m.kind).sort()).toEqual(['complete', 'join', 'join', 'leave', 'start', 'text']);
+    expect(hist.filter((m) => m.kind !== 'text').every(isSystem)).toBe(true);
+    expect(hist.find((m) => m.kind === 'text')).toMatchObject({ senderId: id(a), text: 'hello' });
+  });
+  it('rows stored by the old code (actor as senderId, empty text) are still SENT as system lines (senderId null)', async () => {
+    const { host, a } = await setup();
+    const { room } = await svc.createRoom(id(host), { title: 'R', durationSec: 300, inviteUserIds: [id(a)] });
+    await RoomMessage.create({ roomId: room.id, senderId: id(host), kind: 'start', text: '' });
+    const items = (await get(host, `/${room.id}/messages`)).body.data;
+    expect(items.find((m) => m.kind === 'start').senderId).toBeNull();
+  });
+  it('the start line shows the room duration (25 min, 90 s)', async () => {
+    const { host } = await setup();
+    const r1 = (await svc.createRoom(id(host), { title: 'A', durationSec: 1500 })).room;
+    expect((await svc.startRoom(id(host), r1.id)).systemMessage.text).toBe('Session started · 25:00');
+  });
+});
+
 describe('createRoom', () => {
   it('creates a lobby room with the host as first participant and returns the contract shape', async () => {
     const { host, a } = await setup();
@@ -83,7 +123,7 @@ describe('join / leave', () => {
     const j = await svc.joinRoom(id(a), room.id);
     expect(j.joined).toBe(true);
     expect(j.room.participants.map((p) => p.user.id).sort()).toEqual([id(host), id(a)].sort());
-    expect(j.systemMessage).toMatchObject({ kind: 'join', senderId: id(a) });
+    expect(j.systemMessage).toMatchObject({ kind: 'join', senderId: null, text: `${a.user.displayName} joined` }); // CONTRACT A3: system line, final text
     expect(j.serverNow).toBeInstanceOf(Date);
     const again = await svc.joinRoom(id(a), room.id);
     expect(again.joined).toBe(false);
@@ -245,7 +285,7 @@ describe('room chat', () => {
     expect(texts).toEqual(Array.from({ length: 60 }, (_, i) => `m${59 - i}`));
     const snap = await svc.joinRoom(id(b), room.id);
     expect(snap.messages).toHaveLength(50);
-    expect(snap.messages[0]).toMatchObject({ kind: 'join', senderId: id(b) }); // newest first: b's own join line
+    expect(snap.messages[0]).toMatchObject({ kind: 'join', senderId: null }); // newest first: b's own join line
     expect((await get(a, `/${room.id}/messages?limit=51`)).status).toBe(400);
     expect((await get(a, `/${room.id}/messages?before=bad`)).status).toBe(400);
   });

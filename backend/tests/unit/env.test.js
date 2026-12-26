@@ -18,6 +18,15 @@ const prod = {
   CLOUDINARY_CLOUD_NAME: 'x', CLOUDINARY_API_KEY: 'y', CLOUDINARY_API_SECRET: 'z',
 };
 
+describe('BCRYPT_WORKERS (BUG-3)', () => {
+  it('is optional (unset = automatic), accepts 0 to 16, rejects negatives, fractions and more than 16', () => {
+    expect(parseEnv(base).BCRYPT_WORKERS).toBeUndefined();
+    expect(parseEnv({ ...base, BCRYPT_WORKERS: '0' }).BCRYPT_WORKERS).toBe(0);
+    expect(parseEnv({ ...base, BCRYPT_WORKERS: '3' }).BCRYPT_WORKERS).toBe(3);
+    for (const bad of ['-1', '1.5', '17', 'many']) expect(() => parseEnv({ ...base, BCRYPT_WORKERS: bad }), bad).toThrow();
+  });
+});
+
 describe('parseEnv', () => {
   it('accepts the documented .env.example values in development', () => {
     const e = parseEnv(base);

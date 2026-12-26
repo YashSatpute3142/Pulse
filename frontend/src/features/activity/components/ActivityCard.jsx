@@ -10,8 +10,10 @@ const ring = { online: 'border-live', away: 'border-away', offline: 'border-cont
 const presenceText = { online: 'Online', away: 'Away', offline: 'Offline' };
 
 /** Live Activity card (DESIGN_SYSTEM): s2, 1px border, radius 12, p-16. avatar 42 in a 54px ring. */
-export function ActivityCard({ user, activity, now, onMessage, busy }) {
-  const presence = usePresence(user.id);
+export function ActivityCard({ user, activity, now, onMessage, busy, presence: presenceOverride }) {
+  // `presence` is only passed by static sample cards (landing page), which must not read the live presence cache.
+  const livePresence = usePresence(presenceOverride ? undefined : user.id);
+  const presence = presenceOverride || livePresence;
   const { Icon, label: typeLabel } = activityMeta(activity.type);
   return (
     <article aria-label={`${user.displayName}, ${typeLabel}`} className="rounded-lg border border-line bg-s2 p-4">

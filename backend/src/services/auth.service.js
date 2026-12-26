@@ -1,5 +1,4 @@
-import bcrypt from 'bcryptjs';
-import { env } from '../config/env.js';
+import { hashPassword, comparePassword } from '../utils/passwordHasher.js';
 import { User } from '../models/User.js';
 import { ApiError } from '../utils/ApiError.js';
 import { toMe } from '../utils/serializers.js';
@@ -10,15 +9,16 @@ import {
 import { issueTicket } from './ticket.service.js';
 
 // Compared against when the account does not exist, so response time does not reveal which identifiers are registered.
-const DUMMY_HASH = bcrypt.hashSync('pulse-timing-equalizer', env.BCRYPT_COST);
+let dummyHash; // computed once, on first use, by the hasher pool (not on the main thread at boot)
+const getDummyHash = () => (dummyHash ??= hashPassword('pulse-timing-equalizer'));
 const BAD_CREDENTIALS = 'Incorrect email, username or password.';
 
-async function session(user, refreshToken) {
-  return { user: toMe(user), accessToken: signAccessToken(user), refreshToken };
+async function session(user, refreshToken, familyId) {
+  return { user: toMe(user), accessToken: signAccessToken(user, familyId), refreshToken };
 }
 
 export async function register({ username, email, password, displayName }, meta) {
-  const passwordHash = await bcrypt.hash(password, env.BCRYPT_COST);
+  const passwordHash = await hashPassword(password);
 
   // Friendly field-level conflicts first; the unique indexes remain the real guard against races (caught below).
   const [byName, byEmail] = await Promise.all([
@@ -43,29 +43,29 @@ export async function register({ username, email, password, displayName }, meta)
     }
     throw err;
   }
-  const { token } = await issueRefreshToken(user._id, meta);
-  return session(user, token);
+  const { token, doc } = await issueRefreshToken(user._id, meta);
+  return session(user, token, doc.familyId);
 }
 
 export async function login({ identifier, password }, meta) {
   const id = identifier.toLowerCase();
   const user = await User.findOne({ $or: [{ email: id }, { usernameLower: id }] }).select('+passwordHash');
-  const ok = await bcrypt.compare(password, user ? user.passwordHash : DUMMY_HASH);
+  const ok = await comparePassword(password, user ? user.passwordHash : await getDummyHash());
   if (!user || !ok || user.disabledAt) throw ApiError.unauthenticated(BAD_CREDENTIALS);
 
-  const { token } = await issueRefreshToken(user._id, meta);
-  return session(user, token);
+  const { token, doc } = await issueRefreshToken(user._id, meta);
+  return session(user, token, doc.familyId);
 }
 
 export async function refresh(presentedToken, meta) {
   if (!presentedToken) throw ApiError.unauthenticated('No session.');
-  const { token, userId } = await rotateRefreshToken(presentedToken, meta);
+  const { token, userId, familyId } = await rotateRefreshToken(presentedToken, meta);
   const user = await User.findById(userId);
   if (!user || user.disabledAt) {
     await revokeAllForUser(userId);
     throw ApiError.unauthenticated('Session expired.');
   }
-  return session(user, token);
+  return session(user, token, familyId);
 }
 
 /** Cookie-only. Idempotent: always succeeds, revoking the token's family when it is known. */
@@ -84,4 +84,4 @@ export async function me(userId) {
   return toMe(user);
 }
 
-export const wsTicket = (userId) => issueTicket(userId);
+export const wsTicket = (userId, familyId = null) => issueTicket(userId, familyId);

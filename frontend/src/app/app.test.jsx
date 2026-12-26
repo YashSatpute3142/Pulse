@@ -25,11 +25,12 @@ beforeEach(() => {
 });
 
 describe('boot and guards', () => {
-  it('shows the splash, then the login page when refresh returns 401', async () => {
+  it('shows the splash, then the public landing page at / when refresh returns 401', async () => {
     routeFetch({ 'POST /auth/refresh': unauth });
-    renderAt('/');
+    const router = renderAt('/');
     expect(screen.getByRole('status')).toHaveTextContent('Loading Pulse');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: /same room/ })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/');
   });
 
   it('redirects a protected deep link to /login and remembers it', async () => {

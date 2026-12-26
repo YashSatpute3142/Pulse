@@ -6,7 +6,7 @@ const R = 150;
 const C = 2 * Math.PI * R;
 
 /** Ring 320 with 76px mono digits (DESIGN_SYSTEM Focus Room). Lobby: faint ring, full duration. Display only; the server decides completion. */
-export function TimerRing({ room, remaining }) {
+export function TimerRing({ room, remaining, compact = false }) {
   const total = room.durationSec * 1000;
   const running = room.status === 'running';
   const done = room.status === 'completed';
@@ -23,7 +23,7 @@ export function TimerRing({ room, remaining }) {
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 text-center">
         <span role="timer" aria-label={`${mins} minutes ${secs} seconds ${running ? 'remaining' : ''}`}
-          className={cx('font-mono text-[56px] leading-none sm:text-[76px]', running ? 'text-ink' : 'text-ink-faint')}>
+          className={cx(compact ? 'font-mono text-[40px] leading-none' : 'font-mono text-[56px] leading-none sm:text-[76px]', running ? 'text-ink' : 'text-ink-faint')}>
           {formatRemaining(remaining)}
         </span>
         <span className="font-mono text-xs text-ink-muted">

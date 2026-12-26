@@ -11,7 +11,7 @@ export class UpgradeError extends Error {
 /**
  * Upgrade-time authentication (protocol Section 1, steps 2-4): path, Origin allowlist, one-time ticket, user still active.
  * A request without an Origin header (non-browser client) is accepted, same as the HTTP CORS policy; the ticket is still required.
- * Returns { userId }. Throws UpgradeError(403 | 401 | 404).
+ * Returns { userId, familyId } (familyId: the refresh family of the device that asked for the ticket, or null). Throws UpgradeError(403 | 401 | 404).
  */
 export async function authenticateUpgrade(req) {
   let url;
@@ -22,7 +22,7 @@ export async function authenticateUpgrade(req) {
   const entry = consumeTicket(url.searchParams.get('ticket'));
   if (!entry) throw new UpgradeError(401, 'Invalid or expired ticket');
   try { await me(entry.userId); } catch { throw new UpgradeError(401, 'Unauthenticated'); }
-  return { userId: entry.userId };
+  return { userId: entry.userId, familyId: entry.familyId ?? null };
 }
 
 const REASONS = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 500: 'Internal Server Error', 503: 'Service Unavailable' };

@@ -27,6 +27,7 @@ Owner: Chat 08 (DevOps), contributions from 03. Version 1.0.
 | `RATE_LIMIT_API_PER_MIN` | no | `120` | |
 | `LOG_LEVEL` | no | `info` | `debug` in dev |
 | `BCRYPT_COST` | no | `12` | minimum 12 in production |
+| `BCRYPT_WORKERS` | no | `min(4, CPUs - 1)`, at least 1 | Worker threads that hash and compare passwords so a burst of logins does not freeze the server (X9 BUG-3). `0` = in the main thread (old behaviour). 0 to 16. Same bcryptjs hashes, nothing to migrate |
 
 Generate secrets with: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`
 

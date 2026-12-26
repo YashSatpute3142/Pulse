@@ -11,6 +11,7 @@ import { Skeleton } from '../../../components/ui/Skeleton.jsx';
 import { useToast } from '../../../components/ui/Toast.jsx';
 import { useFriendMutations, useFriends } from '../../../hooks/useFriends.js';
 import { useCreateConversation } from '../../conversations/hooks/useConversations.js';
+import { ProfileDialog } from '../../../components/common/ProfileDialog.jsx';
 import { ConfirmDialog } from './ConfirmDialog.jsx';
 
 export function FriendsList({ onFindPeople }) {
@@ -20,6 +21,7 @@ export function FriendsList({ onFindPeople }) {
   const { remove, block } = useFriendMutations();
   const create = useCreateConversation();
   const [confirm, setConfirm] = useState(null); // { kind: 'remove'|'block', user }
+  const [profileId, setProfileId] = useState(null);
 
   const message = (user) => create.mutate({ type: 'direct', userId: user.id }, { onSuccess: (c) => navigate(`/messages/${c.id}`), onError: (e) => toast.error(e.message) });
   const run = () => {
@@ -37,7 +39,7 @@ export function FriendsList({ onFindPeople }) {
       <ul>
         {data.map(({ user }) => (
           <li key={user.id}>
-            <UserRow user={user} live actions={(
+            <UserRow user={user} live onOpen={(u) => setProfileId(u.id)} actions={(
               <>
                 <Button size="sm" variant="ghost" onClick={() => message(user)} disabled={create.isPending}>Message</Button>
                 <Menu
@@ -53,6 +55,7 @@ export function FriendsList({ onFindPeople }) {
           </li>
         ))}
       </ul>
+      <ProfileDialog userId={profileId} open={!!profileId} onClose={() => setProfileId(null)} />
       <ConfirmDialog
         open={!!confirm} onClose={() => setConfirm(null)} onConfirm={run} loading={remove.isPending || block.isPending}
         title={confirm?.kind === 'block' ? `Block ${confirm?.user.displayName}?` : `Unfriend ${confirm?.user.displayName}?`}

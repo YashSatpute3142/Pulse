@@ -9,7 +9,7 @@ const ICONS = { pen: Pencil, eraser: Eraser, line: Minus, rect: Square, ellipse:
 /** Bottom-centre on mobile, top-left on desktop (placement is done by the parent). */
 export function CanvasToolbar({ tool, onTool, color, onColor, size, onSize, disabled, showClear, onClear }) {
   return (
-    <div role="toolbar" aria-label="Canvas tools" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-lg border border-line bg-s2 p-2">
+    <div role="toolbar" aria-label="Canvas tools" className="flex w-fit max-w-full flex-wrap items-center justify-center gap-x-3 max-md:mx-auto gap-y-2 rounded-lg border border-line bg-s2 p-2">
       <div className="flex items-center gap-1" role="group" aria-label="Tool">
         {TOOLS.map((t) => {
           const Icon = ICONS[t];

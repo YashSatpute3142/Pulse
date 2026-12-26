@@ -19,8 +19,10 @@ export function bindServiceEvents({ connections, rooms, broadcast, logger }) {
   };
 
   // logout / password change -> tell every socket of the user, then close 4002 (client goes to login).
-  on(EVENTS.SESSION_REVOKED, ({ userId }) => {
+  // `exceptFamilyId` (password change): the device that changed the password keeps its socket; every other socket of the user is closed.
+  on(EVENTS.SESSION_REVOKED, ({ userId, exceptFamilyId }) => {
     for (const s of connections.socketsOf(userId)) {
+      if (exceptFamilyId && s.meta.familyId === exceptFamilyId) continue;
       broadcast.toSocket(s, S2C.SESSION_REVOKED, {});
       s.close(WS_CLOSE.SESSION_REVOKED, 'session revoked');
     }
@@ -45,7 +47,13 @@ export function bindServiceEvents({ connections, rooms, broadcast, logger }) {
   on(EVENTS.CONVERSATION_REMOVED, ({ conversationId, userId }) => {
     const sockets = connections.socketsOf(userId);
     for (const s of sockets) { broadcast.toSocket(s, S2C.CONVERSATION_REMOVED, { conversationId }); rooms.leave(roomKey.conv(conversationId), s); }
-    leaveCanvas({ connections, rooms }, userId, 'conversation', conversationId); // Section C item 11
+    leaveCanvas({ connections, rooms }, userId, 'conversation', conversationId); // no drawing in a conversation you left
+  });
+
+  // A participant left a focus room (over HTTP or WS): out of the room's timer room and its canvas.
+  on(EVENTS.ROOM_MEMBERSHIP, ({ roomId, userId }) => {
+    for (const s of connections.socketsOf(userId)) rooms.leave(roomKey.focus(roomId), s);
+    leaveCanvas({ connections, rooms }, userId, 'room', roomId);
   });
 
   // Read receipts: everyone in the conversation sees them unless the reader turned showReadReceipts off; then only the reader's own tabs.
@@ -64,12 +72,6 @@ export function bindServiceEvents({ connections, rooms, broadcast, logger }) {
     if (visibility === 'nobody') broadcast.toUsers(friends, S2C.ACTIVITY_CHANGED, { userId, activity: null });
     else broadcast.toUsers(friends, S2C.ACTIVITY_CHANGED, { userId, activity });
     broadcast.toUsers([userId], S2C.ACTIVITY_CHANGED, { userId, activity });
-  });
-
-  // A participant left a focus room (over WS or HTTP): their sockets stop receiving room traffic and can no longer relay canvas frames.
-  on(EVENTS.ROOM_MEMBERSHIP, ({ roomId, userId }) => {
-    for (const s of connections.socketsOf(userId)) rooms.leave(roomKey.focus(roomId), s);
-    leaveCanvas({ connections, rooms }, userId, 'room', roomId);
   });
 
   return () => { for (const [name, fn] of listeners) events.off(name, fn); };

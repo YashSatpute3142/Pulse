@@ -15,10 +15,7 @@ const publicUser = async (userId) => {
   const m = await me(userId);
   return { id: m.id, username: m.username, displayName: m.displayName, avatarUrl: m.avatarUrl, bio: m.bio, createdAt: m.createdAt };
 };
-const leaveFocusRoom = (ctx, userId, roomId) => {
-  for (const s of ctx.connections.socketsOf(userId)) ctx.rooms.leave(roomKey.focus(roomId), s);
-  leaveCanvas(ctx, userId, 'room', roomId); // Section C item 11: leaving the room removes the socket from its canvas
-};
+const leaveFocusRoom = (ctx, userId, roomId) => { for (const s of ctx.connections.socketsOf(userId)) ctx.rooms.leave(roomKey.focus(roomId), s); };
 const emptyFocusRoom = (ctx, roomId) => { for (const s of ctx.rooms.members(roomKey.focus(roomId))) ctx.rooms.leave(roomKey.focus(roomId), s); };
 
 export const focusHandlers = [
@@ -39,7 +36,7 @@ export const focusHandlers = [
         data: { room },
         after: () => {
           ctx.broadcast.toUsers(newlyInvited, S2C.ROOM_INVITED, { room, invitedBy });
-          ctx.broadcast.toUsers(audience.participantIds, S2C.ROOM_STATE, { room, serverNow: new Date().toISOString() });
+          ctx.broadcast.toUsers(audience.participantIds, S2C.ROOM_STATE, { room, serverNow: Date.now() });
         },
       };
     },
@@ -49,8 +46,7 @@ export const focusHandlers = [
     async run(ctx, { roomId }) {
       const r = await focus.joinRoom(ctx.userId, roomId);
       ctx.rooms.join(roomKey.focus(roomId), ctx.socket);
-      const data = { room: r.room, messages: [...r.messages].reverse(), // A3: oldest first (the service returns newest first)
-         serverNow: new Date(r.serverNow).toISOString() };
+      const data = { room: r.room, messages: r.messages, serverNow: r.serverNow.getTime() };
       if (!r.joined) return data;
       const user = r.room.participants.find((p) => p.user.id === ctx.userId)?.user;
       return {
@@ -69,6 +65,7 @@ export const focusHandlers = [
       const r = await focus.leaveRoom(ctx.userId, roomId);
       const user = r.left ? await publicUser(ctx.userId) : null;
       leaveFocusRoom(ctx, ctx.userId, roomId);
+      if (r.left) leaveCanvas(ctx, ctx.userId, 'room', roomId);
       return {
         data: {},
         after: () => {
@@ -90,7 +87,7 @@ export const focusHandlers = [
     async run(ctx, { roomId }) {
       const r = await focus.startRoom(ctx.userId, roomId);
       ctx.focusTimer.arm(roomId, r.room.endsAt);
-      const serverNow = new Date(r.serverNow).toISOString();
+      const serverNow = r.serverNow.getTime();
       return {
         data: { room: r.room, serverNow },
         after: () => {

@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
  * Tiny in-process event bus (ARCHITECTURE 2). Services emit; `ws/` (Chat 04) subscribes and decides who receives what.
  * Services must never import ws code. Payloads (all ids are strings):
  *
- *  session:revoked        { userId }                                   logout / password change: close the user's sockets
+ *  session:revoked        { userId, exceptFamilyId? }                  logout / password change: close the user's sockets (except those bound to exceptFamilyId: the device that changed the password)
  *  friend:updated         { recipientId, userId, friendship }          -> WS FRIEND_UPDATED to `recipientId`. `userId` is the OTHER user;
  *                                                                      `friendship` is 'none'|'pending_in'|'pending_out'|'friends'|'blocked'
  *                                                                      from the recipient's point of view (a block is never revealed to the blocked user: they get 'none')
@@ -14,8 +14,8 @@ import { EventEmitter } from 'node:events';
  *  activity:changed       { userId, activity|null }                    -> WS ACTIVITY_CHANGED. Emitted by activity.service for BOTH the WS and HTTP paths.
  *                                                                      Audience: activity.service.activityAudience(userId) (visibility-filtered); activity null = cleared
  *  message:read           { conversationId, userId, lastReadMessageId } -> WS MESSAGE_READ_UPDATED (filter by each viewer's showReadReceipts)
- *  room:membership       { roomId, userId, change: 'left' }           -> WS: drop the user's sockets from focus:<id> and canvas:room:<id>. Emitted by
- *                                                                      focus.service.leaveRoom for every caller (WS or HTTP) when a participant actually leaves
+ *
+ *  room:membership        { roomId, userId, left: true }              -> a participant left a focus room (HTTP or WS path): drop their sockets from focus:<id> and canvas:room:<id>
  *
  * Message writes (send / edit / delete / react) arrive through WS handlers, which call message.service and broadcast the
  * returned value themselves, so message.service does not emit for those.

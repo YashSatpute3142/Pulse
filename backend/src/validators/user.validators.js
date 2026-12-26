@@ -4,12 +4,14 @@ import { passwordRule } from './auth.validators.js';
 
 export const searchQuery = z.object({ q: z.string().max(40).default('') });
 
-const httpsUrl = z.string().trim().max(500).url('Enter a valid URL.').refine((u) => u.startsWith('https://'), 'Use an https URL.');
+// avatarUrl is checked for shape here; the own-storage rule and the registry claim are in attachment.service.claimAvatar (API_CONTRACT 4.2a).
+const avatarUrl = z.string().trim().min(1).max(500);
+const noControlChars = (s) => ![...s].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127);
 
 export const updateProfileBody = z.object({
-  displayName: z.string().trim().min(1, 'Enter your name.').max(LIMITS.DISPLAY_NAME_MAX).optional(),
+  displayName: z.string().trim().min(1, 'Enter your name.').max(LIMITS.DISPLAY_NAME_MAX).refine(noControlChars, 'Remove special characters.').optional(),
   bio: z.string().trim().max(LIMITS.BIO_MAX).optional(),
-  avatarUrl: httpsUrl.nullable().optional(),
+  avatarUrl: avatarUrl.nullable().optional(),
 }).strict().refine((v) => Object.keys(v).length > 0, 'Nothing to update.');
 
 export const updateSettingsBody = z.object({

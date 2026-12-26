@@ -14,7 +14,7 @@ export const queryKeys = {
     list: () => ['friends', 'list'],
     requests: () => ['friends', 'requests'],
   },
-  users: { search: (q) => ['users', 'search', q] },
+  users: { search: (q) => ['users', 'search', q], profile: (id) => ['users', 'profile', id] },
   presence: () => ['presence'],
   polls: { detail: (id) => ['polls', id] },
   activity: {

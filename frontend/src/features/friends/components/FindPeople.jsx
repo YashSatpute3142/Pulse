@@ -12,6 +12,7 @@ import { usersApi } from '../../../api/endpoints/users.js';
 import { queryKeys } from '../../../api/queryKeys.js';
 import { useFriendMutations, useFriendRequests, useFriends } from '../../../hooks/useFriends.js';
 import { useDebounce } from '../../../hooks/useDebounce.js';
+import { ProfileDialog } from '../../../components/common/ProfileDialog.jsx';
 import { ERROR_CODES } from '../../../constants/errorCodes.js';
 
 const MIN_QUERY = 2;
@@ -20,6 +21,7 @@ const MIN_QUERY = 2;
 export function FindPeople() {
   const toast = useToast();
   const [q, setQ] = useState('');
+  const [profileId, setProfileId] = useState(null);
   const [sent, setSent] = useState(() => new Set()); // requested during this visit (also covers a 409 "already requested")
   const term = useDebounce(q.trim(), 300);
   const enabled = term.length >= MIN_QUERY;
@@ -52,7 +54,8 @@ export function FindPeople() {
       {enabled && results.isError && <ErrorState title="Search failed" message={results.error?.message} onRetry={() => results.refetch()} />}
       {enabled && results.isSuccess && (results.data.length === 0
         ? <EmptyState icon={SearchX} title="No one found" description={`No username or name starts with “${term}”.`} />
-        : <ul>{results.data.map((u) => <li key={u.id}><UserRow user={u} actions={action(u)} /></li>)}</ul>)}
+        : <ul>{results.data.map((u) => <li key={u.id}><UserRow user={u} onOpen={(x) => setProfileId(x.id)} actions={action(u)} /></li>)}</ul>)}
+      <ProfileDialog userId={profileId} open={!!profileId} onClose={() => setProfileId(null)} />
     </div>
   );
 }

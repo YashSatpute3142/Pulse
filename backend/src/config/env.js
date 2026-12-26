@@ -32,6 +32,7 @@ const schema = z
     RATE_LIMIT_API_PER_MIN: int(120),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
     BCRYPT_COST: z.coerce.number().int().min(4).max(15).default(12),
+    BCRYPT_WORKERS: z.coerce.number().int().min(0).max(16).optional(), // password hashing threads; unset = min(4, CPUs - 1), at least 1; 0 = in-process (BUG-3)
   })
   .superRefine((e, ctx) => {
     const add = (path, message) => ctx.addIssue({ code: 'custom', path: [path], message });

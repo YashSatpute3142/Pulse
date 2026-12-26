@@ -62,6 +62,20 @@ describe('POST /auth/register', () => {
     expect(c.iss).toBe('pulse');
   });
 
+  it('BUG-7: the access token carries `fid`, the refresh family of its session, from register, login AND refresh (and refresh keeps the family)', async () => {
+    const me = await registerUser(http);
+    const famOf = async () => (await RefreshToken.findOne({ userId: me.user.id }).lean()).familyId; // only one session exists so far
+    const reg = jwt.decode(me.accessToken).fid;
+    expect(reg).toBe(await famOf());
+    const login = await http().post(`${A}/login`).send({ identifier: me.payload.email, password: me.payload.password });
+    const loginFid = jwt.decode(login.body.data.accessToken).fid;
+    expect(loginFid).toBeTruthy();
+    expect(loginFid).not.toBe(reg); // a new login is a new session
+    const ref = await http().post(`${A}/refresh`).set('Cookie', `pulse_rt=${cookieValue(login.headers['set-cookie'])}`);
+    expect(ref.status).toBe(200);
+    expect(jwt.decode(ref.body.data.accessToken).fid).toBe(loginFid); // rotation keeps the family
+  });
+
   it.each([
     ['short username', { username: 'ab' }, 'username'],
     ['bad username chars', { username: 'bad name!' }, 'username'],
@@ -327,7 +341,7 @@ describe('POST /auth/ws-ticket', () => {
     const res = await http().post(`${A}/ws-ticket`).set(bearer(accessToken));
     expect(res.status).toBe(200);
     expect(res.body.data.expiresInSec).toBe(30);
-    expect(consumeTicket(res.body.data.ticket)).toEqual({ userId: user.id });
+    expect(consumeTicket(res.body.data.ticket)).toEqual({ userId: user.id, familyId: jwt.decode(accessToken).fid }); // bound to the session named by the token's `fid`, no cookie needed
     expect(consumeTicket(res.body.data.ticket)).toBeNull();
   });
 });

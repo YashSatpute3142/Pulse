@@ -1,5 +1,4 @@
-import bcrypt from 'bcryptjs';
-import { env } from '../config/env.js';
+import { hashPassword, comparePassword } from '../utils/passwordHasher.js';
 import { User } from '../models/User.js';
 import { Friendship } from '../models/Friendship.js';
 import { ApiError } from '../utils/ApiError.js';
@@ -7,7 +6,10 @@ import { pairKey, toObjectId } from '../utils/ids.js';
 import { toUser, toMe } from '../utils/serializers.js';
 import { events, EVENTS } from '../utils/events.js';
 import { LIMITS } from '../constants/limits.js';
-import { revokeAllForUser, findFamilyByToken } from './token.service.js';
+import { revokeAllForUser } from './token.service.js';
+import { RefreshToken } from '../models/RefreshToken.js';
+import { claimAvatar, retireAvatar } from './attachment.service.js';
+import { logger } from '../utils/logger.js';
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -60,8 +62,21 @@ export async function updateProfile(actorId, { displayName, bio, avatarUrl }) {
   if (!user || user.disabledAt) throw ApiError.unauthenticated();
   if (displayName !== undefined) user.displayName = displayName;
   if (bio !== undefined) user.bio = bio;
-  if (avatarUrl !== undefined) user.avatarUrl = avatarUrl;
-  await user.save(); // save() so the pre-validate hook refreshes displayNameLower
+  // Avatar (API_CONTRACT 4.2a): validate + claim the uploaded file, save, then destroy the old file. Sending the current value is a no-op.
+  let claim = null;
+  let oldAvatar = null;
+  if (avatarUrl !== undefined && avatarUrl !== (user.avatarUrl ?? null)) {
+    if (avatarUrl !== null) claim = await claimAvatar(actorId, avatarUrl);
+    oldAvatar = user.avatarUrl || null;
+    user.avatarUrl = avatarUrl;
+  }
+  try {
+    await user.save(); // save() so the pre-validate hook refreshes displayNameLower
+  } catch (err) {
+    await claim?.release(); // the old avatar stays; the new file goes back to "unused"
+    throw err;
+  }
+  if (oldAvatar) await retireAvatar(actorId, oldAvatar, logger);
   return toMe(user);
 }
 
@@ -75,22 +90,24 @@ export async function updateSettings(actorId, patch) {
 
 /**
  * Change password: verifies the current one, rotates the hash, bumps tokenVersion (all access tokens die) and
- * revokes every other session. The caller's own refresh family (from its cookie) survives, so it can silently refresh.
+ * revokes every other session. The caller's own refresh family (the `fid` claim of its access token, NOT the cookie: the browser never sends that here) survives, so it can silently refresh.
  */
-export async function changePassword(actorId, { currentPassword, newPassword }, presentedRefreshToken) {
+export async function changePassword(actorId, { currentPassword, newPassword }, callerFamilyId = null) {
   const user = await User.findById(actorId).select('+passwordHash');
   if (!user || user.disabledAt) throw ApiError.unauthenticated();
-  if (!(await bcrypt.compare(currentPassword, user.passwordHash))) {
+  if (!(await comparePassword(currentPassword, user.passwordHash))) {
     throw ApiError.validation('Current password is incorrect.', { currentPassword: 'Current password is incorrect.' });
   }
   if (newPassword === currentPassword) {
     throw ApiError.validation('Choose a different password.', { newPassword: 'New password must differ from the current one.' });
   }
-  user.passwordHash = await bcrypt.hash(newPassword, env.BCRYPT_COST);
+  user.passwordHash = await hashPassword(newPassword);
   user.tokenVersion += 1;
   await user.save();
 
-  const fam = await findFamilyByToken(presentedRefreshToken);
-  await revokeAllForUser(user._id, { exceptFamilyId: fam && String(fam.userId) === String(user._id) ? fam.familyId : undefined });
-  events.emit(EVENTS.SESSION_REVOKED, { userId: String(user._id) });
+  // Only spare a family that is still live and really belongs to this user (the claim is signed, but check anyway).
+  const spared = callerFamilyId && await RefreshToken.exists({ userId: user._id, familyId: callerFamilyId, revokedAt: null }) ? callerFamilyId : undefined;
+  await revokeAllForUser(user._id, { exceptFamilyId: spared });
+  // Sockets of the other sessions are closed (4002); the socket of the device that changed the password (same refresh family) stays.
+  events.emit(EVENTS.SESSION_REVOKED, { userId: String(user._id), ...(spared ? { exceptFamilyId: spared } : {}) });
 }
